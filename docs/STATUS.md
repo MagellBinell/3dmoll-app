@@ -2,13 +2,15 @@
 
 ## Aktuell
 
-- **Stand:** Erste Fassung: Aufgaben (ansehen, abhaken, anlegen), Projekte (Liste, Detail, Status und nächster Schritt
-  ändern), Aufträge an Claude. Tests gegen nachgebaute GitHub-API grün, gegen das echte GitHub noch nicht gelaufen.
-- **Offen:** GitHub Pages einschalten, Schlüssel auf dem Handy eintragen, erster echter Lauf.
-- **Nächster Schritt:** Daniel trägt den Schlüssel ein und hakt testweise eine Aufgabe ab.
+- **Stand:** Fassung 4. Live auf GitHub Pages, Daniel nutzt sie am Handy (Schlüssel eingetragen, Aufgaben laden).
+  Reiter: Aufgaben (ansehen, abhaken, anlegen), Projekte (Liste, Detail, Status und nächster Schritt ändern),
+  Werkzeuge (alle Seiten, Dienste und festen Läufe aus `WERKZEUGE.md`, Feste Läufe zuerst, Suche, „Zu klären“).
+- **Offen:** Ob die Übersichtsseite in Claude noch gebraucht wird (Daniels Entscheidung).
+- **Nächster Schritt:** –
 
 ## Verlauf
 
 | Datum | Was |
 | --- | --- |
+| 2026-12-20 | Fassung 4: Reiter „Werkzeuge“ liest `WERKZEUGE.md` (nur lesen), Links nur https |
 | 2026-11-07 | Erste Fassung |

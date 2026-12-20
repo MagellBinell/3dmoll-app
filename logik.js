@@ -116,6 +116,44 @@
     return s.replace(/ +·/g, ' ·');
   }
 
+  /* Link aus einer Zelle: nur https, Pfade im Repo 3DMOLL werden zu GitHub-Adressen. */
+  function linkAus(s) {
+    const m = String(s || '').match(/\[[^\]]+\]\(([^)\s]+)\)/);
+    if (!m) return '';
+    const u = m[1];
+    if (/^https:\/\//.test(u)) return u;
+    if (/^[\w./-]+\.md(#[\w-]*)?$/.test(u) && !u.includes('..')) return 'https://github.com/MagellBinell/3DMOLL/blob/main/' + u.replace(/^\.\//, '');
+    return '';
+  }
+
+  /* WERKZEUGE.md: je Abschnitt eine Tabelle | Werkzeug | Wofür | So nutzt du es | Status | Stand |.
+     „Doppelt oder unklar" kommt als Liste zurück. */
+  function werkzeugeLesen(md) {
+    const bereiche = [], klaeren = [];
+    let akt = null, istKlaeren = false;
+    String(md || '').split('\n').forEach((z) => {
+      if (z.startsWith('## ')) {
+        const titel = z.slice(3).trim();
+        istKlaeren = /^doppelt/i.test(titel);
+        akt = { titel, eintraege: [], notizen: [] };
+        if (!istKlaeren) bereiche.push(akt);
+        return;
+      }
+      if (!akt) return;
+      const s = z.trim();
+      if (istKlaeren) { if (/^- /.test(s)) klaeren.push(klartext(s.slice(2))); return; }
+      if (s.startsWith('|')) {
+        const zellen = s.replace(/^\|/, '').replace(/\|$/, '').split('|').map((x) => x.trim());
+        if (zellen.length < 5 || /^:?-{3,}:?$/.test(zellen[0]) || zellen[0] === 'Werkzeug') return;
+        akt.eintraege.push({
+          name: klartext(zellen[0]), link: linkAus(zellen[0]), wofuer: klartext(zellen[1]),
+          nutzung: klartext(zellen[2]), status: klartext(zellen[3]).toLowerCase(), stand: klartext(zellen[4]),
+        });
+      } else if (s) akt.notizen.push(klartext(s));
+    });
+    return { bereiche: bereiche.filter((b) => b.eintraege.length), klaeren };
+  }
+
   function aufgabeTitel(projekt, text) {
     const t = String(text || '').trim();
     return projekt ? '[' + projekt + '] ' + t : t;
@@ -152,7 +190,7 @@
   }
 
   const LOGIK = { STATUS, klartext, projekteLesen, projektZeileSetzen, projektDateiLesen,
-    naechsterSchrittSetzen, kopfSetzen, aufgabeTitel, aufgabeZerlegen, heute, b64kodieren, b64dekodieren };
+    naechsterSchrittSetzen, kopfSetzen, linkAus, werkzeugeLesen, aufgabeTitel, aufgabeZerlegen, heute, b64kodieren, b64dekodieren };
   if (typeof module !== 'undefined' && module.exports) module.exports = LOGIK;
   else wurzel.LOGIK = LOGIK;
 })(typeof window !== 'undefined' ? window : globalThis);
