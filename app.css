@@ -2,7 +2,7 @@
    (Signalgrün läuft, Signalgelb fast/Idee, Verkehrsrot unklar, Grau ruht), Signalblau für Bedienung. */
 :root {
   --bg: #eef1f4; --panel: #ffffff; --fg: #16202b; --muted: #5e6b78; --line: #d8dee5;
-  --kopf: #16202b; --kopf-fg: #ffffff;
+  --kopf: #0a0a0a; --kopf-fg: #ffffff;
   --akzent: #1f5fa8; --akzent-fg: #ffffff; --akzent-weich: #e4edf8;
   --gruen: #1f7a4d; --gelb: #f2a900; --gelb-weich: #fff4d6; --rot: #c62828; --grau: #8a95a1;
   --r: 12px; --r-klein: 8px; --pad: 16px;
@@ -12,7 +12,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0f151c; --panel: #18212b; --fg: #e7ecf1; --muted: #9aa7b4; --line: #2a3542;
-    --kopf: #0a0f14; --kopf-fg: #e7ecf1;
+    --kopf: #0a0a0a; --kopf-fg: #ffffff;
     --akzent: #6ea8fe; --akzent-fg: #0a0f14; --akzent-weich: #1b2b40;
     --gruen: #45c486; --gelb: #f5b82e; --gelb-weich: #2b2412; --rot: #ff7a70; --grau: #7d8a97;
     color-scheme: dark;
@@ -23,10 +23,11 @@ html, body { margin: 0; background: var(--bg); color: var(--fg); }
 body { padding-bottom: calc(68px + env(safe-area-inset-bottom)); font-size: 16px; line-height: 1.45; -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 2px solid var(--akzent); outline-offset: 2px; }
 
-/* Kopf: dunkles Typenschild */
+/* Kopf: schwarz mit dem weißen 3DMOLL-Logo, wie auf 3dmoll.de */
 .kopf { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 2px;
         padding: calc(10px + env(safe-area-inset-top)) 8px 10px var(--pad); background: var(--kopf); color: var(--kopf-fg); }
-.kopf h1 { font-size: 17px; font-weight: 800; letter-spacing: .08em; margin: 0 auto 0 0; }
+.kopf h1 { margin: 0 auto 0 0; line-height: 0; }
+.kopf h1 img { display: block; height: 22px; width: auto; }
 .kopf .knopf-flach { color: var(--kopf-fg); opacity: .85; }
 
 main { padding: var(--pad); max-width: 720px; margin: 0 auto; }
