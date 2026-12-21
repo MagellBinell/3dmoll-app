@@ -198,7 +198,7 @@ function zeichneProjekte() {
     return el('li', { class: 'karte', tabindex: '0', onclick: () => oeffneProjekt(p.projekt), onkeydown: (e) => { if (e.key === 'Enter') oeffneProjekt(p.projekt); } },
       el('div', { class: 'oben' }, el('span', { class: 'name' }, p.projekt), el('span', { class: 'chip ' + p.status }, p.status)),
       el('div', { class: 'unter' }, [p.bereich, 'zuletzt ' + p.zuletzt, offen ? offen + ' offen' : ''].filter(Boolean).join(' · ')),
-      zustand.schritte[p.projekt] ? el('div', { class: 'schritt' }, zustand.schritte[p.projekt]) : null);
+      zustand.schritte[p.projekt] ? el('div', { class: 'schritt' }, L.klartext(zustand.schritte[p.projekt])) : null);
   }));
   const sel = $('n-projekt'), alt = sel.value;
   sel.replaceChildren(el('option', { value: '' }, '– ohne Projekt –'),
