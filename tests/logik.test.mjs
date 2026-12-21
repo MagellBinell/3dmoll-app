@@ -67,3 +67,29 @@ test('Base64 mit Umlauten hin und zurück', () => {
   const t = 'Nächster Schritt: Größe prüfen – „ok“ ✓';
   assert.equal(L.b64dekodieren(L.b64kodieren(t)), t);
 });
+
+test('WERKZEUGE.md lesen', () => {
+  const w = L.werkzeugeLesen(lies('WERKZEUGE.md'));
+  assert.deepEqual(w.bereiche.map((b) => b.titel), ['Verkaufen', 'Eigene Web-Apps', 'Feste Läufe'], 'Abschnitte ohne Tabelle und „Doppelt“ fallen weg');
+  const alle = w.bereiche.flatMap((b) => b.eintraege);
+  assert.equal(alle.length, 7);
+  const shop = alle.find((e) => e.name === 'Testshop');
+  assert.equal(shop.link, 'https://example.org/shop');
+  assert.equal(shop.status, 'läuft');
+  assert.equal(shop.stand, '3 Produkte');
+  assert.equal(alle.find((e) => e.name === 'Rechner').wofuer, 'Preise rechnen, siehe notiz');
+  assert.equal(alle.find((e) => e.name === 'Böse').link, '', 'nur https');
+  assert.equal(alle.find((e) => e.name === 'Altlast').link, '', 'kein http');
+  assert.equal(alle.find((e) => e.name === 'Marktplatz').link, '');
+  const laeufe = w.bereiche.find((b) => b.titel === 'Feste Läufe');
+  assert.equal(laeufe.eintraege.length, 2);
+  assert.deepEqual(laeufe.notizen, ['Alles, was von selbst läuft.', 'Erledigte Einmal-Läufe: Testprüfung (2026-11-01).']);
+  assert.deepEqual(w.klaeren, ['Zwei Rechner, einer reicht.', 'Testshop hat zwei Konten.']);
+});
+
+test('Links aus Zellen', () => {
+  assert.equal(L.linkAus('[a](projekte/x.md)'), 'https://github.com/MagellBinell/3DMOLL/blob/main/projekte/x.md');
+  assert.equal(L.linkAus('[a](../geheim.md)'), '');
+  assert.equal(L.linkAus('[a](data:text/html,x)'), '');
+  assert.equal(L.linkAus('ohne Link'), '');
+});

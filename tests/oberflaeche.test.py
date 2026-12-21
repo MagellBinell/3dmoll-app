@@ -9,9 +9,9 @@ from playwright.sync_api import sync_playwright
 HIER = Path(__file__).resolve().parent.parent
 FIX = HIER / "tests" / "fixtures"
 
-dateien = {"PROJEKTE.md": (FIX / "PROJEKTE.md").read_text(encoding="utf-8")}
+dateien = {n: (FIX / n).read_text(encoding="utf-8") for n in ("PROJEKTE.md", "WERKZEUGE.md")}
 for f in FIX.glob("*.md"):
-    if f.name != "PROJEKTE.md":
+    if f.name not in dateien:
         dateien["projekte/" + f.name] = f.read_text(encoding="utf-8")
 issues = [
     {"number": 5, "title": "[3dmoll] Mem-Connector trennen", "labels": [{"name": "daniel"}], "html_url": "https://x/5", "created_at": "2026-11-01"},
@@ -107,6 +107,28 @@ with sync_playwright() as p:
     s.fill("#n-text", "Lasermodell prüfen"); s.select_option("#n-projekt", "3dmoll"); s.click("#n-fuer-mich"); s.wait_for_timeout(300)
     pruef("Neue Aufgabe für mich", angelegt[-1]["title"] == "[3dmoll] Lasermodell prüfen" and angelegt[-1]["labels"] == ["daniel", "zentrale"], angelegt[-1])
     pruef("Übrige Zeilen von PROJEKTE.md unverändert", len(dateien["PROJEKTE.md"].splitlines()) == len((FIX / "PROJEKTE.md").read_text(encoding="utf-8").splitlines()))
+
+    s.click(".leiste button[data-ansicht='werkzeuge']")
+    s.wait_for_selector("#werkzeug-bereiche .bereich")
+    namen = s.locator("#werkzeug-bereiche .bereich > summary .name").all_inner_texts()
+    pruef("Werkzeuge: Feste Läufe zuerst", namen[:1] == ["Feste Läufe"] and len(namen) == 3, namen)
+    pruef("Feste Läufe offen, Rest zu", s.locator("#werkzeug-bereiche .bereich[open]").count() == 1)
+    pruef("Zu klären sichtbar", s.is_visible("#klaeren") and s.locator("#klaeren-liste li").count() == 2)
+    s.locator("#werkzeug-bereiche .bereich > summary").nth(1).click()
+    s.locator("#werkzeug-bereiche .werkzeug > summary").filter(has_text="Testshop").click()
+    pruef("Antippen zeigt Nutzung und Stand", s.locator(".werkzeug[open]").filter(has_text="So nutzt du es: Admin im Browser").count() == 1)
+    links = sorted(s.locator("#werkzeug-bereiche a").evaluate_all("l => l.map(a => a.href)"))
+    pruef("Links nur mit https", links == ["https://example.org/rechner/", "https://example.org/shop"], links)
+    s.fill("#werkzeug-suche", "montag")
+    pruef("Suche findet den Lauf", s.locator("#werkzeug-bereiche .werkzeug").count() == 1 and "Montagslauf" in s.inner_text("#werkzeug-bereiche"))
+    pruef("Suche blendet Zu klären aus", not s.is_visible("#klaeren"))
+    s.fill("#werkzeug-suche", "gibtsnicht")
+    pruef("Suche ohne Treffer", s.is_visible("#werkzeuge-leer"))
+    s.fill("#werkzeug-suche", "")
+    pruef("Nach der Suche bleibt der geöffnete Bereich offen", s.locator("#werkzeug-bereiche .bereich[open]").count() == 2)
+    pruef("Leiste markiert Werkzeuge", s.get_attribute(".leiste button[data-ansicht='werkzeuge']", "aria-current") == "page")
+    s.screenshot(path="/tmp/app-werkzeuge.png", full_page=True)
+
     pruef("keine Skriptfehler", not js_fehler, js_fehler)
     s.screenshot(path="/tmp/app-detail.png", full_page=True)
     b.close()

@@ -1,15 +1,17 @@
-/* 3DMOLL-App: Aufgaben (Issues) und Projekte (PROJEKTE.md, projekte/*.md) direkt im Repo 3DMOLL.
+/* 3DMOLL-App: Aufgaben (Issues), Projekte (PROJEKTE.md, projekte/*.md) und Werkzeuge (WERKZEUGE.md) direkt im Repo 3DMOLL.
    Kein Server: der Browser spricht mit api.github.com, der Schlüssel bleibt in diesem Gerät. */
 'use strict';
 
 const REPO = 'MagellBinell/3DMOLL';
 const API = 'https://api.github.com';
-const SPEICHER = { token: '3dmoll-token', projekte: '3dmoll-projekte', aufgaben: '3dmoll-aufgaben', schritte: '3dmoll-schritte' };
+const SPEICHER = { token: '3dmoll-token', projekte: '3dmoll-projekte', aufgaben: '3dmoll-aufgaben', schritte: '3dmoll-schritte', werkzeuge: '3dmoll-werkzeuge' };
+const LAEUFE = 'Feste Läufe';
 const L = window.LOGIK;
 
 const zustand = {
   ansicht: 'aufgaben', fuer: 'daniel', status: 'aktiv', suche: '',
   projekte: [], aufgaben: [], schritte: {}, offen: null,
+  werkzeuge: { bereiche: [], klaeren: [] }, wsuche: '', wOffen: new Set([LAEUFE]),
 };
 
 /* ---------- kleine Helfer ---------- */
@@ -93,9 +95,16 @@ async function projekteLaden() {
   merken(SPEICHER.schritte, zustand.schritte);
 }
 
+async function werkzeugeLaden() {
+  const { text } = await dateiHolen('WERKZEUGE.md');
+  zustand.werkzeuge = L.werkzeugeLesen(text);
+  merken(SPEICHER.werkzeuge, zustand.werkzeuge);
+}
+
 async function allesLaden() {
   try {
-    await Promise.all([aufgabenLaden().then(zeichneAufgaben), projekteLaden().then(zeichneProjekte)]);
+    await Promise.all([aufgabenLaden().then(zeichneAufgaben), projekteLaden().then(zeichneProjekte),
+                       werkzeugeLaden().then(zeichneWerkzeuge)]);
     zeichneAlles();
   } catch (e) { melden(e.message, true); }
 }
@@ -225,7 +234,50 @@ async function oeffneProjekt(name) {
   } catch (e) { melden(e.message, true); }
 }
 
-function zeichneAlles() { zeichneAufgaben(); zeichneProjekte(); }
+/* Status aus WERKZEUGE.md auf die Farben der Chips abbilden. */
+function chipKlasse(status) {
+  const s = String(status || '');
+  if (s.startsWith('läuft') || s === 'installiert') return 'aktiv';
+  if (s === 'fast' || s === 'idee') return 'idee';
+  if (s === 'unklar') return 'unklar';
+  return 'ruht';
+}
+
+function werkzeugZeile(e) {
+  const kopf = el('summary', {},
+    el('div', { class: 'oben' }, el('span', { class: 'name' }, e.name), el('span', { class: 'chip ' + chipKlasse(e.status) }, e.status || '–')),
+    e.wofuer ? el('div', { class: 'unter' }, e.wofuer) : null);
+  const leer = (x) => !x || x === '–';
+  return el('li', {}, el('details', { class: 'werkzeug' }, kopf,
+    leer(e.nutzung) ? null : el('p', {}, el('b', {}, 'So nutzt du es: '), e.nutzung),
+    leer(e.stand) ? null : el('p', {}, el('b', {}, 'Stand: '), e.stand),
+    e.link ? el('p', {}, el('a', { href: e.link, target: '_blank', rel: 'noopener' }, 'Öffnen ↗')) : null));
+}
+
+function zeichneWerkzeuge() {
+  const q = zustand.wsuche.trim().toLowerCase();
+  const w = zustand.werkzeuge || { bereiche: [], klaeren: [] };
+  // Feste Läufe zuerst, sonst Reihenfolge wie in WERKZEUGE.md.
+  const bereiche = [...(w.bereiche || [])].sort((a, b) => (b.titel === LAEUFE) - (a.titel === LAEUFE));
+  const teile = bereiche.map((b) => {
+    const treffer = b.eintraege.filter((e) => !q || [b.titel, e.name, e.wofuer, e.nutzung, e.status, e.stand].join(' ').toLowerCase().includes(q));
+    if (!treffer.length) return null;
+    const d = el('details', { class: 'bereich', open: q || zustand.wOffen.has(b.titel) ? true : null },
+      el('summary', {}, el('span', { class: 'name' }, b.titel), el('span', { class: 'zahl' }, String(treffer.length))),
+      el('ul', { class: 'werkzeuge' }, ...treffer.map(werkzeugZeile)),
+      q ? null : b.notizen.map((n) => el('p', { class: 'hinweis' }, n)));
+    d.addEventListener('toggle', () => { if (!q) { if (d.open) zustand.wOffen.add(b.titel); else zustand.wOffen.delete(b.titel); } });
+    return d;
+  }).filter(Boolean);
+  $('werkzeug-bereiche').replaceChildren(...teile);
+  $('werkzeuge-leer').hidden = teile.length > 0;
+  const k = q ? [] : (w.klaeren || []);
+  $('klaeren-liste').replaceChildren(...k.map((x) => el('li', {}, x)));
+  $('klaeren-zahl').textContent = String(k.length);
+  $('klaeren').hidden = k.length === 0;
+}
+
+function zeichneAlles() { zeichneAufgaben(); zeichneProjekte(); zeichneWerkzeuge(); }
 
 function zeige(name) {
   zustand.ansicht = name;
@@ -251,6 +303,7 @@ document.querySelectorAll('#ansicht-projekte .segmente button').forEach((b) => b
   zeichneProjekte();
 }));
 $('projekt-suche').addEventListener('input', (e) => { zustand.suche = e.target.value; zeichneProjekte(); });
+$('werkzeug-suche').addEventListener('input', (e) => { zustand.wsuche = e.target.value; zeichneWerkzeuge(); });
 $('zurueck').addEventListener('click', () => zeige('projekte'));
 $('neu-laden').addEventListener('click', () => { melden('Lade …'); allesLaden(); });
 $('zu-einstellungen').addEventListener('click', () => zeige('einstellungen'));
@@ -290,7 +343,7 @@ $('e-speichern').addEventListener('click', async () => {
 });
 $('e-loeschen').addEventListener('click', () => {
   try { Object.values(SPEICHER).forEach((k) => localStorage.removeItem(k)); } catch { /* nichts zu tun */ }
-  zustand.projekte = []; zustand.aufgaben = []; zustand.schritte = {};
+  zustand.projekte = []; zustand.aufgaben = []; zustand.schritte = {}; zustand.werkzeuge = { bereiche: [], klaeren: [] };
   zeichneAlles(); $('e-stand').textContent = 'Schlüssel und Zwischenspeicher entfernt.';
 });
 
@@ -299,6 +352,7 @@ $('e-loeschen').addEventListener('click', () => {
 zustand.projekte = lesen(SPEICHER.projekte, []);
 zustand.aufgaben = lesen(SPEICHER.aufgaben, []);
 zustand.schritte = lesen(SPEICHER.schritte, {});
+zustand.werkzeuge = lesen(SPEICHER.werkzeuge, { bereiche: [], klaeren: [] });
 zeichneAlles();
 if (token()) allesLaden(); else zeige('einstellungen');
 if ('serviceWorker' in navigator) {

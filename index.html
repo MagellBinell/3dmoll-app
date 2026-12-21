@@ -43,6 +43,18 @@
     <ul id="projekt-liste" class="karten"></ul>
   </section>
 
+  <!-- Werkzeuge: alle Seiten, Dienste und festen Läufe aus WERKZEUGE.md -->
+  <section id="ansicht-werkzeuge" class="ansicht" hidden>
+    <input type="search" id="werkzeug-suche" class="feld" placeholder="Suchen: Seite, Lauf, Dienst">
+    <details id="klaeren" class="kasten" hidden>
+      <summary><span class="name">Zu klären</span><span class="zahl" id="klaeren-zahl"></span></summary>
+      <ul id="klaeren-liste" class="punkte"></ul>
+    </details>
+    <div id="werkzeug-bereiche"></div>
+    <p id="werkzeuge-leer" class="leer" hidden>Nichts gefunden.</p>
+    <p class="hinweis">Alles, womit du arbeitest, und was von selbst läuft. Antippen zeigt, wie du es nutzt und wie weit es ist. Quelle: WERKZEUGE.md in 3DMOLL.</p>
+  </section>
+
   <!-- Projekt im Detail -->
   <section id="ansicht-projekt" class="ansicht" hidden>
     <button class="knopf-flach zurueck" id="zurueck">‹ Projekte</button>
@@ -104,13 +116,14 @@
       <button class="knopf zweit" id="e-loeschen">Schlüssel entfernen</button>
     </div>
     <p id="e-stand" class="hinweis"></p>
-    <p class="hinweis">Fassung 3 (2026-11-08)</p>
+    <p class="hinweis">Fassung 4 (2026-12-20)</p>
   </section>
 </main>
 
 <nav class="leiste" aria-label="Bereiche">
   <button data-ansicht="aufgaben" aria-current="page">Aufgaben</button>
   <button data-ansicht="projekte">Projekte</button>
+  <button data-ansicht="werkzeuge">Werkzeuge</button>
   <button data-ansicht="neu">+ Neu</button>
 </nav>
 
