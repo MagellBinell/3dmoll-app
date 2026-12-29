@@ -32,7 +32,7 @@ def daten():
     eintrag = lambda text, zeit: {"sha": "x", "commit": {"message": text, "committer": {"date": zeit}, "author": {"name": "Claude", "date": zeit}}}
     commits = [
         eintrag("zaehlanlage: Board getestet\n\nLange Beschreibung, die nicht gezeigt wird", "2026-11-10T07:30:00Z"),
-        eintrag("lage: shop, laeufe (Lage-Lauf)", "2026-11-10T05:41:00Z"),
+        eintrag("Film dritte Fassung: angenommen", "2026-11-10T05:41:00Z"),
         eintrag("3dmoll: Regeln ergänzt", "2026-11-09T20:10:00Z"),
         eintrag("Merge pull request #3 from x/y", "2026-11-09T12:00:00Z"),
         eintrag("zaehlanlage: Status ruht (App)", "2026-11-08T10:00:00Z"),
@@ -52,12 +52,15 @@ def pruef(name, ok, info=""):
     if not ok: fehler.append(name)
 
 
-def seite(browser, nachbau, adr, breite=390):
+fremde = []   # jede Anfrage des Browsers, die weder an die App selbst noch an api.github.com geht
+
+def seite(browser, nachbau, adr, breite=390, jetzt=JETZT):
     k = browser.new_context(viewport={"width": breite, "height": 800}, timezone_id="Europe/Berlin", locale="de-DE", device_scale_factor=2)
     s = k.new_page()
-    s.clock.set_fixed_time(JETZT)
+    s.clock.set_fixed_time(jetzt)
     js_fehler = []
     s.on("pageerror", lambda e: js_fehler.append(str(e)))
+    s.on("request", lambda q: None if q.url.startswith(("http://127.0.0.1:", "https://api.github.com/", "data:")) else fremde.append(q.url))
     s.route("https://api.github.com/**", nachbau.route)
     s.goto(adr)
     return s, js_fehler
@@ -85,24 +88,24 @@ with sync_playwright() as p:
     pruef("nach dem Verbinden: Zentrale offen", s.is_visible("#ansicht-zentrale") and s.get_attribute(".leiste button[data-ansicht='zentrale']", "aria-current") == "page")
     pruef("Sammelmeldung: Versand wartet", s.inner_text("#lage-text") == "Versand wartet" and s.get_attribute("#sicht", "data-stufe") == "achtung", s.inner_text("#lage-text"))
     zeilen = s.inner_text("#lage-zeilen")
-    pruef("Lage in Sätzen", all(t in zeilen for t in ["1 Bestellung wartet auf Versand.", "Heute 16:45 Turnen.", "1 Aufgabe wartet auf dich."]), zeilen)
+    pruef("Lage in Sätzen, Shopify beim Namen", all(t in zeilen for t in ["1 Bestellung bei Shopify wartet auf Versand.", "Heute 16:45 Turnen.", "1 Aufgabe wartet auf dich."]) and "Letzte Meldung" not in zeilen, zeilen)
     pruef("Stand mit Uhrzeit", s.inner_text("#lage-stand") == "Stand 09:00", s.inner_text("#lage-stand"))
-    pruef("Jetzt: Versand zuerst", s.inner_text("#jetzt-kopf") == "Heute raus" and "1 Bestellung wartet auf Versand" in s.inner_text("#jetzt-titel")
+    pruef("Jetzt: Versand zuerst", s.inner_text("#jetzt-kopf") == "Heute raus" and "1 Bestellung bei Shopify wartet auf Versand" in s.inner_text("#jetzt-titel")
           and "gestern" in s.inner_text("#jetzt-weil"), s.inner_text("#jetzt"))
     felder = {m.get_attribute("data-melder"): (" ".join(m.inner_text().split()), m.get_attribute("data-stufe")) for m in s.locator("#tableau .melder").all()}
     pruef("Tableau hat acht Felder", list(felder) == ["verkauf", "aufgaben", "werkstatt", "automatik", "projekte", "familie", "programme", "geraete"], list(felder))
     pruef("Feld Verkauf: Wochenumsatz, Achtung", felder["verkauf"] == ("412 € Verkauf", "achtung"), felder["verkauf"])
     pruef("Feld Aufgaben: eine für mich", felder["aufgaben"][0] == "1 Aufgaben", felder["aufgaben"])
-    pruef("Feld Läufe: 1 von 2", felder["automatik"][0] == "1/2 Läufe", felder["automatik"])
+    pruef("Feld Läufe: nur was der Sender gesehen hat", felder["automatik"] == ("1 ok Läufe", "ok"), felder["automatik"])
     pruef("Feld Projekte: 4 aktiv", felder["projekte"][0] == "4 aktiv Projekte", felder["projekte"])
     pruef("Feld Familie: nächster Termin heute", felder["familie"][0] == "16:45 Familie", felder["familie"])
     pruef("Wartet auf dich: die Aufgabe für mich", s.locator("#wartet-liste li").count() == 1 and "Mem-Connector" in s.inner_text("#wartet-liste"))
     k = lambda name: " ".join(s.inner_text(f".kachel[data-kachel='{name}']").split())
     pruef("Kachel Verkauf: Etsy-Woche und Shopify", all(t in k("verkauf") for t in ["Etsy, Woche bis 9.11.", "412 €", "Vorwoche 350 €", "1,7 % kaufen", "Shopify, 30 Tage", "480 € · 9 Bestellungen", "1 offen", "Testbrett Eiche", "noch 2", "Stand 06:41"]), k("verkauf"))
-    pruef("Kachel Läufe: nächster Lauf aus dem Sender", all(t in k("automatik") for t in ["Montagslauf", "zuletzt gestern 19:00 gelaufen", "Mo 16.11. 19:00"]), k("automatik"))
+    pruef("Kachel Läufe: nächster Lauf aus dem Sender", all(t in k("automatik") for t in ["Montagslauf", "zuletzt gestern 19:00 gelaufen", "Mo 16.11. 19:00", "1 Lauf hat sich gemeldet"]), k("automatik"))
     pruef("Kachel Familie: Termine der Reihe nach", all(t in k("familie") for t in ["Ferien", "läuft", "Turnen", "heute 16:45", "Geburtstag", "morgen"]), k("familie"))
-    pruef("Kachel Logbuch: ohne Lage-Commits und Merges", "Board getestet" in k("logbuch") and "Regeln ergänzt" in k("logbuch") and "Merge" not in k("logbuch") and "Lage-Lauf" not in k("logbuch")
-          and "3 Änderungen in 7 Tagen" in k("logbuch"), k("logbuch"))
+    pruef("Kachel Logbuch: ohne Merges", "Board getestet" in k("logbuch") and "Regeln ergänzt" in k("logbuch") and "Merge" not in k("logbuch")
+          and "4 Änderungen in 7 Tagen" in k("logbuch"), k("logbuch"))
     pruef("Kachel Werkstatt: Maschinen aus GERAETE.md", all(t in k("werkstatt") for t in ["Portalfräse", "Testdrucker P1", "Laser A5"]), k("werkstatt"))
     pruef("Zentrale passt in 390 px", passt_in_die_breite(s))
     s.screenshot(path="/tmp/app-zentrale.png", full_page=True)
@@ -118,6 +121,11 @@ with sync_playwright() as p:
     s.screenshot(path="/tmp/app-bereich-verkauf.png", full_page=True)
     s.go_back()
     pruef("Zurück-Geste führt zur Zentrale", s.is_visible("#ansicht-zentrale"))
+    s.click("#tableau .melder[data-melder='verkauf']"); s.click("#bereich-zurueck")
+    s.click(".leiste button[data-ansicht='zentrale']"); s.click(".leiste button[data-ansicht='zentrale']")
+    s.go_back()
+    pruef("„‹ Zentrale“ und derselbe Reiter legen keinen neuen Schritt an", s.is_visible("#ansicht-zentrale") and not s.is_visible("#ansicht-bereich"))
+    s.go_forward()
 
     # Bereich Läufe mit Sendern
     s.click("#tableau .melder[data-melder='automatik']")
@@ -148,6 +156,17 @@ with sync_playwright() as p:
     s.wait_for_timeout(200)
     pruef("zweites Laden: keine Datei erneut geholt", n.zahl("/git/blobs/", ab) == 0 and n.zahl("/git/trees/", ab) == 2, n.anfragen[ab:])
     pruef("jeder Start: fünf Anfragen", len(n.anfragen) - ab == 5, n.anfragen[ab:])
+
+    # Scheitert ein Teil des Ladens, springt „Stand“ nicht vor
+    s.clock.set_fixed_time("2026-11-10T09:20:00+01:00")
+    n.kaputt = "/issues"
+    s.click("#neu-laden"); s.wait_for_selector("#band:not([hidden])")
+    pruef("Teilfehler: Stand bleibt beim letzten vollständigen Laden", s.inner_text("#lage-stand") == "Stand 09:00" and "Ein Teil ist noch von 09:00" in s.inner_text("#band"), (s.inner_text("#lage-stand"), s.inner_text("#band")))
+    n.kaputt = None
+    s.click("#neu-laden"); s.wait_for_function("document.querySelector('#lage-stand').textContent === 'Stand 09:20'")
+    pruef("danach wieder vollständig", not s.is_visible("#band"))
+    s.clock.set_fixed_time(JETZT)
+    s.click("#neu-laden"); s.wait_for_function("document.querySelector('#lage-stand').textContent === 'Stand 09:00'")
 
     # ------------------------------------------------------------ bekannte Wege: Aufgaben, Projekte, Neu, Werkzeuge
     s.click(".leiste button[data-ansicht='aufgaben']")
@@ -214,7 +233,7 @@ with sync_playwright() as p:
     pruef("Werkzeuge passen in 390 px", passt_in_die_breite(s))
     s.screenshot(path="/tmp/app-werkzeuge.png", full_page=True)
     pruef("keine Skriptfehler (mit Sendern)", not js_fehler, js_fehler)
-    pruef("nur api.github.com gefragt", all(p.startswith("/repos/MagellBinell/3DMOLL") for _, p in n.anfragen))
+    pruef("nur api.github.com gefragt", all(p.startswith("/repos/MagellBinell/3DMOLL") for _, p in n.anfragen) and not fremde, fremde)
     s.context.close()
 
     # ------------------------------------------------------------ Zentrale ohne Sender: nichts wirkt kaputt
@@ -226,8 +245,13 @@ with sync_playwright() as p:
           and "ruht" in s.get_attribute("#lage-leuchte", "class"), s.inner_text("#lage-text"))
     pruef("ohne Sender: Jetzt zeigt die Aufgabe", s.inner_text("#jetzt-kopf") == "Jetzt dran" and "Mem-Connector trennen" in s.inner_text("#jetzt-titel") and "#5" in s.inner_text("#jetzt-weil"), s.inner_text("#jetzt"))
     pruef("ohne Sender: ruhige Sätze statt Zahlen", "Noch kein Sender für Verkaufszahlen" in s.inner_text(".kachel[data-kachel='verkauf']")
-          and "Noch kein Sender für Termine" in s.inner_text(".kachel[data-kachel='familie']") and s.locator(".melder[data-stufe='fehler'], .melder[data-stufe='achtung']").count() == 0)
-    pruef("ohne Sender: Läufe aus WERKZEUGE.md mit nächstem Termin", "Montagslauf" in s.inner_text(".kachel[data-kachel='automatik']") and "Mo 16.11. 19:00" in s.inner_text(".kachel[data-kachel='automatik']"), s.inner_text(".kachel[data-kachel='automatik']"))
+          and "Noch kein Sender für Termine" in s.inner_text(".kachel[data-kachel='familie']") and s.locator(".melder[data-stufe='fehler'], .melder[data-stufe='achtung']").count() == 0
+          and "Letzte Meldung" not in s.inner_text("#lage-zeilen"))
+    lauf = " ".join(s.inner_text(".kachel[data-kachel='automatik']").split())
+    pruef("ohne Sender: Läufe stehen laut Liste da, nicht grün", all(t in lauf for t in ["Montagslauf", "Mo 16.11. 19:00", "1 steht nur in der Liste", "meldet erst der Lage-Lauf"])
+          and s.locator(".kachel[data-kachel='automatik'] .leuchte.ok").count() == 0, lauf)
+    feld = s.locator("#tableau .melder[data-melder='automatik']")
+    pruef("ohne Sender: Feld Läufe ohne Zahl", " ".join(feld.inner_text().split()) == "– Läufe" and feld.get_attribute("data-stufe") == "still", feld.inner_text())
     pruef("ohne Sender: Wartet-Liste leer, weil die Aufgabe oben steht", s.locator("#wartet-liste li").count() == 0 and s.inner_text("#wartet-zahl") == "1")
     s.screenshot(path="/tmp/app-zentrale-ohne-sender.png", full_page=True)
     s.click("#jetzt-spaeter"); s.wait_for_timeout(200)
@@ -254,6 +278,52 @@ with sync_playwright() as p:
     s.click("#zu-einstellungen"); s.click("#e-loeschen")
     pruef("Schlüssel entfernen leert den Zwischenspeicher", s.evaluate("Object.keys(localStorage).filter(k => k.startsWith('3dmoll-')).length") == 0)
     pruef("keine Skriptfehler (ohne Sender)", not js_fehler, js_fehler)
+    s.context.close()
+
+    # ------------------------------------------------------------ Sender still: nichts sieht frisch aus
+    dateien, issues, lage, commits, geschlossene = daten()
+    n = Nachbau(dateien, issues, lage, commits, geschlossene)
+    s, js_fehler = seite(b, n, adr, jetzt="2026-11-12T09:00:00+01:00")   # zwei Tage später: nur die Etsy-Woche gilt noch
+    anmelden(s)
+    zeilen = s.inner_text("#lage-zeilen")
+    pruef("stille Sender: nicht „Alles läuft“", s.inner_text("#lage-text") == "Nichts gemeldet" and "Letzte Meldung der Sender vor 2 Tagen." in zeilen and "Versand" not in zeilen, (s.inner_text("#lage-text"), zeilen))
+    verkauf = " ".join(s.inner_text(".kachel[data-kachel='verkauf']").split())
+    pruef("stille Sender: kein Signal statt alter Zahl", "Shopify: kein Signal seit 2 Tagen." in verkauf and "480 €" not in verkauf and "412 €" in verkauf, verkauf)
+    pruef("stille Sender: Termine und Läufe ohne alte Werte", "Kein Signal seit 2 Tagen." in s.inner_text(".kachel[data-kachel='familie']") and "Turnen" not in s.inner_text(".kachel[data-kachel='familie']")
+          and s.locator(".kachel[data-kachel='automatik'] .leuchte.ok").count() == 0 and not s.is_visible("#jetzt[data-art='versand']"))
+    pruef("keine Skriptfehler (stille Sender)", not js_fehler, js_fehler)
+    s.context.close()
+
+    # ------------------------------------------------------------ Doppeltipp und feindliche Daten
+    dateien, issues, lage, commits, geschlossene = daten()
+    boese = "<img src=x onerror=window.boese=1>"
+    issues += [
+        {"number": 6, "title": "[3dmoll] Zweite Aufgabe " + boese, "labels": [{"name": "daniel"}], "html_url": "javascript:window.boese=1", "created_at": "2026-11-01T09:00:00Z", "updated_at": "2026-11-01T09:00:00Z"},
+        {"number": 7, "title": "[geschaeft] " + "Donaudampfschifffahrtsgesellschaftskapitaensmuetze" * 3, "labels": [{"name": "daniel"}], "html_url": "https://x/7", "created_at": "2026-11-01T08:00:00Z", "updated_at": "2026-11-01T08:00:00Z"},
+    ]
+    dateien["WERKZEUGE.md"] += "\n## Haus\n\n| Werkzeug | Wofür | So nutzt du es | Status | Stand |\n| --- | --- | --- | --- | --- |\n| [" + boese + "](javascript:window.boese=1) | " + boese + " | – | läuft | – |\n"
+    commits.insert(0, {"commit": {"message": "zaehlanlage: " + boese, "committer": {"date": "2026-11-10T07:50:00Z"}, "author": {"name": "x"}}})
+    lage["shop.json"] = lage["shop.json"].replace("Testbrett Eiche", boese).replace('"umsatz_eur": 480', '"umsatz_eur": 123456789.5')
+    n = Nachbau(dateien, issues, None, commits, geschlossene)
+    s, js_fehler = seite(b, n, adr, 360)
+    anmelden(s)
+    erste = s.inner_text("#jetzt-titel")
+    s.evaluate("() => { const k = document.querySelector('#jetzt-tun'); k.click(); k.click(); }")
+    s.wait_for_selector(".meldung-knopf"); s.wait_for_timeout(500)
+    s.evaluate("document.querySelector('#jetzt-tun').click()")
+    s.wait_for_timeout(400)
+    pruef("Doppeltipp auf „Erledigt“ schließt nur eine Aufgabe", len(n.geschlossen) == 1 and s.inner_text("#jetzt-titel") != erste, n.geschlossen)
+    s.wait_for_timeout(1400)
+    pruef("danach sind die Knöpfe wieder frei", s.is_enabled("#jetzt-tun") and s.is_enabled("#jetzt-spaeter"))
+    n.lage = lage
+    s.click("#neu-laden"); s.wait_for_function("document.querySelector('#lage-stand').textContent.startsWith('Stand')")
+    for feld in ("verkauf", "familie", "geraete"):
+        s.click(f"#tableau .melder[data-melder='{feld}']"); s.wait_for_timeout(100)
+        pruef(f"feindliche Daten: Bereich {feld} passt in 360 px", passt_in_die_breite(s), s.evaluate("document.documentElement.scrollWidth"))
+        s.click("#bereich-zurueck")
+    s.click(".leiste button[data-ansicht='aufgaben']"); s.wait_for_selector("#aufgaben-liste li")
+    pruef("feindliche Daten: kein Skript, kein Bild, kein javascript:-Link", s.evaluate("window.boese") is None and s.locator("main img").count() == 0
+          and s.locator("a[href^='javascript']").count() == 0 and boese in s.inner_text("#aufgaben-liste") and passt_in_die_breite(s) and not js_fehler, js_fehler)
     s.context.close()
 
     # ------------------------------------------------------------ Breiten und großer Bildschirm

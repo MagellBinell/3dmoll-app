@@ -25,6 +25,7 @@ class Nachbau:
         self.geschrieben, self.angelegt, self.geschlossen, self.geoeffnet = {}, [], [], []
         self.anfragen = []                       # (Methode, Pfad mit Abfrage)
         self.aus = False                         # True: jede Anfrage scheitert (ohne Netz)
+        self.kaputt = None                       # Teil eines Pfads: solche Anfragen bekommen 500 (ein Teil des Ladens scheitert)
 
     def _baum(self, dateien):
         return {"truncated": False, "tree": [{"path": p, "type": "blob", "sha": sha(t), "size": len(t.encode())} for p, t in sorted(dateien.items())]}
@@ -36,6 +37,8 @@ class Nachbau:
         self.anfragen.append((m, pfad + ("?" + u.query if u.query else "")))
         if self.aus:
             return r.abort()
+        if self.kaputt and self.kaputt in pfad:
+            return r.fulfill(status=500, json={})
         assert u.netloc == "api.github.com", "fremde Adresse: " + url
         assert r.request.headers.get("authorization") == "Bearer " + self.schluessel, "kein Schlüssel im Kopf"
         repo = "/repos/MagellBinell/3DMOLL"

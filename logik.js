@@ -14,13 +14,15 @@
 
   /* Eine Zeile der Projekttabelle: | [name](projekte/name.md) | bereich | status | code | live | stand | zuletzt | */
   const ZEILE = /^\|\s*\[([^\]]+)\]\(([^)]+)\)\s*\|(.*)\|\s*$/;
+  /* Nur Dateien im Ordner projekte: der Pfad geht an die GitHub-API, auch zum Schreiben. Alles andere wird übergangen. */
+  const PROJEKTDATEI = /^projekte\/[\w.-]+\.md$/;
 
   function projekteLesen(md) {
     const teil = md.split('\n## Archiv')[0];
     const aus = [];
     teil.split('\n').forEach((z, i) => {
       const m = z.match(ZEILE);
-      if (!m) return;
+      if (!m || !PROJEKTDATEI.test(m[2])) return;
       const spalten = m[3].split('|').map((t) => t.trim());
       if (spalten.length < 6) return;
       aus.push({
@@ -262,7 +264,13 @@
     if (!zeiten.length) return leer;
     const vor = s.slice(0, s.search(/\b\d{1,2}:\d{2}\b/));
     const tage = [];
-    (vor.match(/\b(?:Mo|Di|Mi|Do|Fr|Sa|So)\b/g) || []).forEach((k) => { const t = TAGE[k.toLowerCase()]; if (!tage.includes(t)) tage.push(t); });
+    const dazu = (t) => { if (!tage.includes(t)) tage.push(t); };
+    // „Mo–Fr“ oder „Mo bis Fr“ meint alle Tage dazwischen, auch über den Sonntag hinweg („Sa–Mo“).
+    const ohneBereiche = vor.replace(/\b(Mo|Di|Mi|Do|Fr|Sa|So)\s*(?:[–-]|bis)\s*(Mo|Di|Mi|Do|Fr|Sa|So)\b/g, (_, a, b) => {
+      for (let t = TAGE[a.toLowerCase()]; ; t = (t + 1) % 7) { dazu(t); if (t === TAGE[b.toLowerCase()]) break; }
+      return ' ';
+    });
+    (ohneBereiche.match(/\b(?:Mo|Di|Mi|Do|Fr|Sa|So)\b/g) || []).forEach((k) => dazu(TAGE[k.toLowerCase()]));
     if (tage.length) return { ...leer, art: 'zeitplan', tage: tage.sort((a, b) => a - b) };
     if (/täglich/.test(klein)) return { ...leer, art: 'zeitplan', tage: null };
     return leer;
@@ -309,7 +317,15 @@
   function euro(n) {
     const x = Number(n);
     if (!isFinite(x)) return '–';
-    return zahl(x, Math.abs(x) < 1000 && x % 1 !== 0 ? 2 : 0) + ' €';
+    return zahl(x, Math.abs(x) < 1000 && x % 1 !== 0 ? 2 : 0) + '\u00a0€'; // geschütztes Leerzeichen: kein Umbruch vor dem €
+  }
+
+  /* Für schmale Felder: 198 → „198“ + „€“, 1.411 → „1,4“ + „T€“, 12.840 → „13“ + „T€“. */
+  function euroKurz(n) {
+    const x = Number(n);
+    if (n === null || n === undefined || !isFinite(x)) return { wert: '–', einheit: '' };
+    if (Math.abs(x) < 1000) return { wert: zahl(Math.round(x)), einheit: '€' };
+    return { wert: zahl(x / 1000, Math.abs(x) < 10000 ? 1 : 0), einheit: 'T€' };
   }
 
   function zeitLesen(iso) {
@@ -390,6 +406,15 @@
     if (!m) return null;
     return m[3] ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(Number(m[1]), Number(m[2]), 0);
   }
+  const MONATE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  function zuletztText(s, jetzt) {
+    const m = String(s || '').match(/^(\d{4})-(\d{2})(?:-(\d{2}))?$/);
+    if (!m) return '';
+    if (m[3]) return tagText(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])), jetzt);
+    return 'im ' + MONATE[Number(m[2]) - 1] + (Number(m[1]) === (jetzt || new Date()).getFullYear() ? '' : ' ' + m[1]);
+  }
+  /* Satz mit genau einem Punkt am Ende, auch wenn er schon auf „31.12.“ endet. */
+  function punkt(s) { return String(s).replace(/\.*\s*$/, '') + '.'; }
   function stillSeitTagen(p, jetzt) {
     const d = zuletztLesen(p.zuletzt);
     return d ? Math.max(0, -tageBis(d, jetzt)) : null;
@@ -404,8 +429,8 @@
 
   /* ---------- Logbuch: die letzten Änderungen im Repo (Commits) ---------- */
 
-  /* Erste Zeile der Commit-Nachricht: „<projekt>: was passiert ist“. Läufe, die nur den Stand der Zentrale
-     schreiben („lage: …“), und Merges gehören nicht ins Logbuch. */
+  /* Erste Zeile der Commit-Nachricht: „<projekt>: was passiert ist“. Merges gehören nicht ins Logbuch.
+     (Was Läufe in den Zweig „lage“ schreiben, steht gar nicht auf main.) */
   function logbuchLesen(commits, projekte) {
     const namen = new Set((projekte || []).map((p) => p.projekt));
     const aus = [];
@@ -413,7 +438,7 @@
       const k = c && c.commit;
       if (!k || !k.message) return;
       const zeile = String(k.message).split('\n')[0].trim();
-      if (!zeile || /^merge /i.test(zeile) || /^lage\b/i.test(zeile)) return;
+      if (!zeile || /^merge /i.test(zeile)) return;
       const m = zeile.match(/^\[?([\wäöüÄÖÜß.-]{2,40})\]?:\s+(.+)$/);
       const kurz = m ? m[1].toLowerCase() : '';
       const projekt = namen.has(kurz) ? kurz : '';
@@ -425,8 +450,10 @@
     });
     return aus.filter((e) => e.zeit).sort((a, b) => b.zeit - a.zeit);
   }
-  /* Änderungen je Tag für die letzten „tage“ Tage (ältester zuerst) und die bewegtesten Projekte. */
-  function bewegung(logbuch, tage, jetzt) {
+  /* Änderungen je Tag für die letzten „tage“ Tage (ältester zuerst) und die bewegtesten Projekte.
+     abgeschnitten = true: Es wurden nur die jüngsten Einträge geladen. Tage vor dem ältesten davon sind dann
+     unbekannt (offen: true), nicht null. */
+  function bewegung(logbuch, tage, jetzt, abgeschnitten) {
     const n = tage || 7;
     const proTag = Array.from({ length: n }, (_, i) => ({ tag: new Date((jetzt || new Date()).getFullYear(), (jetzt || new Date()).getMonth(), (jetzt || new Date()).getDate() - (n - 1 - i)), zahl: 0 }));
     const proProjekt = {};
@@ -437,7 +464,11 @@
       if (e.projekt) proProjekt[e.projekt] = (proProjekt[e.projekt] || 0) + 1;
     });
     const projekte = Object.entries(proProjekt).map(([projekt, zahl]) => ({ projekt, zahl })).sort((a, b) => b.zahl - a.zahl || a.projekt.localeCompare(b.projekt));
-    return { proTag, projekte, gesamt: proTag.reduce((s, t) => s + t.zahl, 0) };
+    const aeltester = abgeschnitten && logbuch && logbuch.length ? logbuch[logbuch.length - 1].zeit : null;
+    // Der Tag des ältesten Eintrags ist selbst nur angeschnitten, also ebenfalls offen.
+    if (aeltester) proTag.forEach((t) => { if (tageBis(t.tag, aeltester) <= 0) t.offen = true; });
+    const offen = proTag.filter((t) => t.offen).length;
+    return { proTag, projekte, gesamt: proTag.reduce((s, t) => s + t.zahl, 0), tageBekannt: n - offen };
   }
 
   /* ---------- Lage: Zweig „lage“ im Repo 3DMOLL ---------- */
@@ -448,11 +479,12 @@
          "geprueft": "…", "gueltig_min": 780, "fehler": "", "daten": { … } }
      Gelesen wird streng: Unbekanntes fällt weg, Falsches wird leer, statt die Anzeige zu stören. */
   const text = (v, max) => (v === null || v === undefined ? '' : String(v).replace(/\s+/g, ' ').trim().slice(0, max || 160));
-  const num = (v) => { const x = Number(v); return v === null || v === undefined || v === '' || typeof v === 'boolean' || !isFinite(x) ? null : x; };
+  const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
+  const anzahl = (v) => (typeof v === 'number' && isFinite(v) && v >= 0 ? v : null);
   const liste = (v, max) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object' && !Array.isArray(x)).slice(0, max || 50) : []);
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
-  const zeitraum = (v) => { const o = obj(v); return { umsatz_eur: num(o.umsatz_eur), bestellungen: num(o.bestellungen), sitzungen: num(o.sitzungen) }; };
-  const woche = (v) => { const o = obj(v); return { besuche: num(o.besuche), bestellungen: num(o.bestellungen), umsatz_eur: num(o.umsatz_eur), konversion_proz: num(o.konversion_proz) }; };
+  const zeitraum = (v) => { const o = obj(v); return { umsatz_eur: num(o.umsatz_eur), bestellungen: anzahl(o.bestellungen), sitzungen: anzahl(o.sitzungen) }; };
+  const woche = (v) => { const o = obj(v); return { besuche: anzahl(o.besuche), bestellungen: anzahl(o.bestellungen), umsatz_eur: num(o.umsatz_eur), konversion_proz: anzahl(o.konversion_proz) }; };
   const NUR_TAG = /^\d{4}-\d{2}-\d{2}$/;
   const zeitpunkt = (v) => { const t = text(v, 30); return t && (NUR_TAG.test(t) ? tagLesen(t) : zeitLesen(t)) ? t : ''; };
 
@@ -460,17 +492,17 @@
     shop: (d) => ({
       offen: liste(d.offen, 30).map((x) => ({
         nr: text(x.nr, 20), datum: zeitpunkt(x.datum), land: text(x.land, 3), betrag_eur: num(x.betrag_eur),
-        posten: liste(x.posten, 12).map((q) => ({ artikel: text(q.artikel, 120), menge: num(q.menge) })).filter((q) => q.artikel),
+        posten: liste(x.posten, 12).map((q) => ({ artikel: text(q.artikel, 120), menge: anzahl(q.menge) })).filter((q) => q.artikel),
       })),
       heute: zeitraum(d.heute), tage7: zeitraum(d.tage7), tage30: zeitraum(d.tage30),
-      artikel_aktiv: num(d.artikel_aktiv),
-      bestand: liste(d.bestand, 60).map((x) => ({ artikel: text(x.artikel, 120), stueck: num(x.stueck) })).filter((x) => x.artikel),
+      artikel_aktiv: anzahl(d.artikel_aktiv),
+      bestand: liste(d.bestand, 60).map((x) => ({ artikel: text(x.artikel, 120), stueck: anzahl(x.stueck) })).filter((x) => x.artikel),
     }),
     etsy: (d) => ({ woche_bis: NUR_TAG.test(text(d.woche_bis, 10)) ? text(d.woche_bis, 10) : '', ...woche(d),
-      ads_besuche: num(d.ads_besuche), artikel_aktiv: num(d.artikel_aktiv), vorwoche: d.vorwoche ? woche(d.vorwoche) : null }),
+      ads_besuche: anzahl(d.ads_besuche), artikel_aktiv: anzahl(d.artikel_aktiv), vorwoche: d.vorwoche ? woche(d.vorwoche) : null }),
     versand: (d) => ({
-      bereit: num(d.bereit), aelteste: zeitpunkt(d.aelteste), automat: text(d.automat, 30),
-      posten: liste(d.posten, 30).map((x) => ({ artikel: text(x.artikel, 120), menge: num(x.menge), seit: zeitpunkt(x.seit), kanal: text(x.kanal, 20) })).filter((x) => x.artikel),
+      bereit: anzahl(d.bereit), aelteste: zeitpunkt(d.aelteste), automat: text(d.automat, 30),
+      posten: liste(d.posten, 30).map((x) => ({ artikel: text(x.artikel, 120), menge: anzahl(x.menge), seit: zeitpunkt(x.seit), kanal: text(x.kanal, 20) })).filter((x) => x.artikel),
     }),
     laeufe: (d) => ({ laeufe: liste(d.laeufe, 40).map((x) => ({
       name: text(x.name, 80), ort: text(x.ort, 30), aktiv: x.aktiv !== false,
@@ -482,7 +514,7 @@
     maschinen: (d) => ({ maschinen: liste(d.maschinen, 20).map((x) => ({
       name: text(x.name, 60), zustand: text(x.zustand, 20).toLowerCase(), auftrag: text(x.auftrag, 100),
       fortschritt_proz: num(x.fortschritt_proz) === null ? null : Math.min(100, Math.max(0, num(x.fortschritt_proz))),
-      rest_min: num(x.rest_min) })).filter((x) => x.name) }),
+      rest_min: anzahl(x.rest_min) })).filter((x) => x.name) }),
     geraete: (d) => ({ geraete: liste(d.geraete, 20).map((x) => ({ name: text(x.name, 60), online: x.online === true, zuletzt: zeitpunkt(x.zuletzt), hinweis: text(x.hinweis, 120) })).filter((x) => x.name) }),
   };
   const SENDER_NAMEN = Object.keys(SENDER);
@@ -509,6 +541,7 @@
   function lageStufe(datei, jetzt) {
     if (!datei || !datei.ok) return 'still';
     const min = ((jetzt || new Date()) - datei.stand) / 60000;
+    if (min < -10) return 'still'; // Stand aus der Zukunft: Uhr des Schreibers stimmt nicht, also nicht trauen
     if (min <= datei.gueltigMin) return 'frisch';
     return min <= 3 * datei.gueltigMin ? 'alt' : 'still';
   }
@@ -523,6 +556,12 @@
   function lageDaten(lage, sender) {
     const d = lage && lage[sender];
     return d && d.ok && d.stufe !== 'still' ? d.daten : null;
+  }
+
+  /* Meldet ein Sender „Portalfräse (Eigenbau)“ oder nur „Portalfräse“: beides meint dieselbe Zeile in GERAETE.md. */
+  function gleicherName(a, b) {
+    const kurz = (x) => String(x || '').toLowerCase().replace(/\s*\(.*\)\s*$/, '').replace(/\s+/g, ' ').trim();
+    return Boolean(kurz(a)) && kurz(a) === kurz(b);
   }
 
   /* Termin als Datum (Beginn); ganztägige stehen um 00:00 Ortszeit. */
@@ -558,11 +597,15 @@
   const JA_LABELS = ['marketing', 'belege'];
   const KNAPP_AB = 2;
 
-  function versandZahl(lage) {
+  /* Der Sender „versand“ (Mini-PC) kennt Etsy und Shopify und geht vor. Ohne ihn zählt nur Shopify, und die
+     Anzeige sagt das dazu (nurShopify). Ohne beide: null, auch keine Null. */
+  function versandLage(lage) {
     const v = lageDaten(lage, 'versand'), s = lageDaten(lage, 'shop');
-    if (!v && !s) return null;
-    return ((v && v.bereit) || 0) + (s ? s.offen.length : 0);
+    if (v && v.bereit !== null) return { zahl: v.bereit, nurShopify: false, aelteste: v.aelteste, quelle: 'versand' };
+    if (s) return { zahl: s.offen.length, nurShopify: true, aelteste: s.offen.map((x) => x.datum).filter(Boolean).sort()[0] || '', quelle: 'shop' };
+    return null;
   }
+  function versandZahl(lage) { const v = versandLage(lage); return v ? v.zahl : null; }
   function knappe(lage) {
     const s = lageDaten(lage, 'shop');
     return s ? s.bestand.filter((b) => b.stueck !== null && b.stueck <= KNAPP_AB) : [];
@@ -577,13 +620,12 @@
     const lage = e.lage || {};
     const aus = [];
 
-    const n = versandZahl(lage);
-    if (n) {
-      const v = lageDaten(lage, 'versand'), s = lageDaten(lage, 'shop');
-      const daten = [v && v.aelteste, ...(s ? s.offen.map((x) => x.datum) : [])].filter(Boolean).sort();
-      const d = daten.length ? (tagLesen(daten[0]) || zeitLesen(daten[0])) : null;
-      aus.push({ stufe: 1, art: 'versand', titel: n === 1 ? '1 Bestellung wartet auf Versand' : n + ' Bestellungen warten auf Versand',
-        weil: d ? 'Die älteste ist von ' + tagText(d, jetzt) + '.' : 'Paket fertig machen, dann Label drucken.', bereich: 'verkauf' });
+    const vs = versandLage(lage);
+    if (vs && vs.zahl) {
+      const d = vs.aelteste ? (tagLesen(vs.aelteste) || zeitLesen(vs.aelteste)) : null;
+      const wo = vs.nurShopify ? ' bei Shopify' : '';
+      aus.push({ stufe: 1, art: 'versand', titel: vs.zahl === 1 ? '1 Bestellung' + wo + ' wartet auf Versand' : vs.zahl + ' Bestellungen' + wo + ' warten auf Versand',
+        weil: d ? punkt('Die älteste ist von ' + tagText(d, jetzt)) : 'Paket fertig machen, dann Label drucken.', bereich: 'verkauf' });
     }
     gestoerteLaeufe(lage).forEach((l) => {
       aus.push({ stufe: 2, art: 'stoerung', titel: l.name + ' ist fehlgeschlagen', weil: l.hinweis || 'Der letzte Lauf endete mit einem Fehler.', bereich: 'automatik' });
@@ -604,11 +646,11 @@
     };
     const grund = (a, stufe) => {
       const p = projekte.find((x) => x.projekt === a.projekt);
-      const d = p ? zuletztLesen(p.zuletzt) : null;
-      const zuletzt = p && d ? a.projekt + ' zuletzt bewegt ' + tagText(d, jetzt) : '';
+      const wann = p ? zuletztText(p.zuletzt, jetzt) : '';
+      const zuletzt = wann ? a.projekt + ' zuletzt bewegt ' + wann : '';
       if (stufe === 4) return 'Claude wartet nur auf dein Ja.';
-      if (stufe === 5) return (['Geld zuerst', zuletzt].filter(Boolean).join(': ') + '.').replace(/\.\.$/, '.');
-      return ((zuletzt || 'Wartet auf dich') + '.').replace(/\.\.$/, '.');
+      if (stufe === 5) return punkt(['Geld zuerst', zuletzt].filter(Boolean).join(': '));
+      return punkt(zuletzt || 'Wartet auf dich');
     };
     [4, 5, 6].forEach((st) => reihe(meine.filter((a) => stufeVon(a) === st)).forEach((a) => {
       aus.push({ stufe: st, art: 'aufgabe', titel: a.text, weil: grund(a, st), aufgabe: a, bereich: bereichVonAufgabe(a, projekte) });
@@ -616,16 +658,21 @@
     return aus;
   }
 
-  /* Sammelmeldung für den Kopf der Zentrale: schlimmste Stufe zuerst. „Alles läuft“ darf nur dastehen, wenn
-     wenigstens ein Sender etwas gemeldet hat; sonst heißt es ehrlich „Nichts gemeldet“. */
+  /* Sammelmeldung für den Kopf der Zentrale: schlimmste Stufe zuerst. „Alles läuft“ darf nur dastehen, wenn der
+     Sender „laeufe“ frisch ist, also gerade jemand nachgesehen hat; sonst heißt es ehrlich „Nichts gemeldet“. */
   function lageSatz(leiter, lage) {
     const st = (leiter || []).filter((x) => x.stufe <= 3);
     const stoer = st.filter((x) => x.art === 'stoerung').length, versand = st.some((x) => x.art === 'versand'), knapp = st.some((x) => x.art === 'knapp');
     if (stoer) return { stufe: 'fehler', text: stoer === 1 ? '1 Störung' : stoer + ' Störungen' };
     if (versand) return { stufe: 'achtung', text: 'Versand wartet' };
     if (knapp) return { stufe: 'achtung', text: 'Bestand knapp' };
-    const meldet = Object.values(lage || {}).some((d) => d && d.ok && d.stufe !== 'still');
-    return meldet ? { stufe: 'ok', text: 'Alles läuft' } : { stufe: 'ruhig', text: 'Nichts gemeldet' };
+    const l = lage && lage.laeufe;
+    return l && l.ok && l.stufe === 'frisch' ? { stufe: 'ok', text: 'Alles läuft' } : { stufe: 'ruhig', text: 'Nichts gemeldet' };
+  }
+  /* Wann zuletzt irgendein Sender etwas gemeldet hat (für „Letzte Meldung …“), sonst null. */
+  function letzteMeldung(lage) {
+    const zeiten = Object.values(lage || {}).filter((d) => d && d.ok).map((d) => d.stand.getTime());
+    return zeiten.length ? new Date(Math.max(...zeiten)) : null;
   }
 
   function aufgabeTitel(projekt, text) {
@@ -667,10 +714,10 @@
   const LOGIK = { STATUS, klartext, projekteLesen, projektZeileSetzen, projektDateiLesen,
     naechsterSchrittSetzen, kopfSetzen, linkAus, werkzeugeLesen, aufgabeTitel, aufgabeZerlegen, heute, b64kodieren, b64dekodieren,
     tabellenLesen, geraeteLesen, maschinenArt, geraetArt, laufPlanLesen, naechsterLauf, laufStandLesen,
-    zahl, euro, zeitLesen, alterText, tageBis, uhrzeit, tagText, tagLesen, TAG_KURZ,
-    BEREICHE, bereichVonLabel, bereichVonWerkzeugen, bereichVonAufgabe, zuletztLesen, stillSeitTagen, schlafende, logbuchLesen, bewegung,
-    SENDER_NAMEN, lageLesen, lageStufe, lageSammeln, lageDaten, terminZeit, termineAb,
-    versandZahl, knappe, gestoerteLaeufe, jetztLeiter, lageSatz };
+    zahl, euro, euroKurz, zeitLesen, alterText, tageBis, uhrzeit, tagText, tagLesen, TAG_KURZ,
+    BEREICHE, bereichVonLabel, bereichVonWerkzeugen, bereichVonAufgabe, zuletztLesen, zuletztText, punkt, stillSeitTagen, schlafende, logbuchLesen, bewegung,
+    SENDER_NAMEN, lageLesen, lageStufe, lageSammeln, lageDaten, gleicherName, terminZeit, termineAb,
+    versandLage, versandZahl, knappe, gestoerteLaeufe, jetztLeiter, lageSatz, letzteMeldung };
   if (typeof module !== 'undefined' && module.exports) module.exports = LOGIK;
   else wurzel.LOGIK = LOGIK;
 })(typeof window !== 'undefined' ? window : globalThis);

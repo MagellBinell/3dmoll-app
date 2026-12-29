@@ -154,7 +154,7 @@ test('Läufe: letzter Stand', () => {
 
 test('Zahlen und Zeiten', () => {
   assert.equal(L.zahl(1712), '1.712'); assert.equal(L.zahl(1234567.891, 2), '1.234.567,89'); assert.equal(L.zahl(-5), '−5'); assert.equal(L.zahl('x'), '–');
-  assert.equal(L.euro(98.95), '98,95 €'); assert.equal(L.euro(2639.77), '2.640 €'); assert.equal(L.euro(0), '0 €'); assert.equal(L.euro(49), '49 €');
+  assert.equal(L.euro(98.95), '98,95\u00a0€'); assert.equal(L.euro(2639.77), '2.640\u00a0€'); assert.equal(L.euro(0), '0\u00a0€'); assert.equal(L.euro(49), '49\u00a0€');
   const jetzt = new Date(2026, 11, 29, 12, 0);
   assert.equal(L.alterText(new Date(2026, 11, 29, 11, 59, 30), jetzt), 'gerade eben');
   assert.equal(L.alterText(new Date(2026, 11, 29, 11, 15), jetzt), 'vor 45 min');
@@ -207,20 +207,24 @@ test('Logbuch aus Commits', () => {
   const c = (text, zeit, name) => ({ commit: { message: text, committer: { date: zeit }, author: { name: name || 'Claude' } } });
   const lb = L.logbuchLesen([
     c('zaehlanlage: Board getestet\n\nmehr Text', '2026-11-10T07:30:00Z'),
-    c('lage: shop (Lage-Lauf)', '2026-11-10T05:41:00Z'),
     c('Merge pull request #3 from a/b', '2026-11-09T12:00:00Z'),
+    c('LAGE.md: Sender ergänzt', '2026-11-09T11:30:00Z'),
     c('PROJEKTE: zaehlanlage Status ruht (App)', '2026-11-09T11:00:00Z'),
     c('Geschaeft: Preis bleibt', '2026-11-08T10:00:00Z'),
     c('Ohne Doppelpunkt geschrieben', '2026-11-04T10:00:00Z'),
     c('', '2026-11-04T10:00:00Z'), { kaputt: true },
   ], projekte());
-  assert.deepEqual(lb.map((e) => [e.projekt, e.text]), [['zaehlanlage', 'Board getestet'], ['', 'zaehlanlage Status ruht'], ['geschaeft', 'Preis bleibt'], ['', 'Ohne Doppelpunkt geschrieben']]);
-  assert.equal(lb[1].vonApp, true); assert.equal(lb[1].thema, 'projekte');
+  assert.deepEqual(lb.map((e) => [e.projekt, e.text]), [['zaehlanlage', 'Board getestet'], ['', 'Sender ergänzt'], ['', 'zaehlanlage Status ruht'], ['geschaeft', 'Preis bleibt'], ['', 'Ohne Doppelpunkt geschrieben']]);
+  assert.equal(lb[1].thema, 'lage.md', 'Doku zur Lage gehört ins Logbuch, nur Merges fallen weg');
+  assert.equal(lb[2].vonApp, true); assert.equal(lb[2].thema, 'projekte');
   assert.equal(L.uhrzeit(lb[0].zeit), '08:30', 'Ortszeit');
   const b = L.bewegung(lb, 7, JETZT);
-  assert.deepEqual(b.proTag.map((t) => t.zahl), [1, 0, 0, 0, 1, 1, 1], 'ältester Tag zuerst, heute zuletzt');
+  assert.deepEqual(b.proTag.map((t) => t.zahl), [1, 0, 0, 0, 1, 2, 1], 'ältester Tag zuerst, heute zuletzt');
   assert.deepEqual(b.projekte, [{ projekt: 'geschaeft', zahl: 1 }, { projekt: 'zaehlanlage', zahl: 1 }]);
-  assert.equal(b.gesamt, 4);
+  assert.equal(b.gesamt, 5); assert.equal(b.tageBekannt, 7);
+  const kurz = L.bewegung(lb.slice(0, 3), 7, JETZT, true); // nur die jüngsten drei geladen, der älteste von gestern
+  assert.deepEqual(kurz.proTag.map((t) => Boolean(t.offen)), [true, true, true, true, true, true, false], 'vor dem ältesten Eintrag ist nichts bekannt, sein eigener Tag ist angeschnitten');
+  assert.equal(kurz.tageBekannt, 1);
 });
 
 test('Lage lesen: streng und ohne Fremdes', () => {
@@ -292,17 +296,59 @@ test('Jetzt: feste Leiter', () => {
   const lage = L.lageSammeln(['shop', 'etsy', 'laeufe', 'termine'].map(lageDatei), JETZT);
   const mit = L.jetztLeiter({ aufgaben: A, projekte: P, lage, jetzt: JETZT });
   assert.deepEqual(mit.slice(0, 3).map((x) => [x.stufe, x.art]), [[1, 'versand'], [3, 'knapp'], [4, 'aufgabe']]);
-  assert.equal(mit[0].titel, '1 Bestellung wartet auf Versand'); assert.equal(mit[0].weil, 'Die älteste ist von gestern.');
+  assert.equal(mit[0].titel, '1 Bestellung bei Shopify wartet auf Versand', 'ohne Sender versand zählt nur Shopify, und das steht da');
+  assert.equal(mit[0].weil, 'Die älteste ist von gestern.');
   assert.equal(mit[1].titel, 'Testbrett Eiche: nur noch 2');
   assert.equal(L.versandZahl(lage), 1); assert.equal(L.versandZahl({}), null, 'ohne Sender keine Zahl, auch keine Null');
+  const versand = L.lageLesen(JSON.stringify({ stand: '2026-11-10T08:50:00+01:00', gueltig_min: 130, daten: { bereit: 3, aelteste: '2026-11-08', posten: [{ artikel: 'A', menge: 1, kanal: 'Etsy' }] } }), 'versand.json');
+  const beide = L.lageSammeln([lageDatei('shop'), versand], JETZT);
+  assert.deepEqual(L.versandLage(beide), { zahl: 3, nurShopify: false, aelteste: '2026-11-08', quelle: 'versand' }, 'der Sender versand kennt beide Kanäle: nicht doppelt zählen');
+  assert.equal(L.jetztLeiter({ aufgaben: [], projekte: P, lage: beide, jetzt: JETZT })[0].titel, '3 Bestellungen warten auf Versand');
+  assert.equal(L.versandLage(L.lageSammeln([lageDatei('shop'), versand], new Date(2026, 10, 10, 18, 0))).quelle, 'shop', 'ist versand still, zählt wieder Shopify');
   assert.deepEqual(L.lageSatz(mit, lage), { stufe: 'achtung', text: 'Versand wartet' });
 
   const kaputt = lageDatei('laeufe'); kaputt.daten.laeufe[0].ende = 'fehler';
   const stoer = L.jetztLeiter({ aufgaben: [], projekte: P, lage: L.lageSammeln([kaputt], JETZT), jetzt: JETZT });
   assert.deepEqual(stoer.map((x) => [x.art, x.titel]), [['stoerung', 'Montagslauf ist fehlgeschlagen']]);
   assert.deepEqual(L.lageSatz(stoer, {}), { stufe: 'fehler', text: '1 Störung' });
-  assert.deepEqual(L.lageSatz([], L.lageSammeln([lageDatei('etsy')], JETZT)), { stufe: 'ok', text: 'Alles läuft' });
+  assert.deepEqual(L.lageSatz([], L.lageSammeln([lageDatei('laeufe')], JETZT)), { stufe: 'ok', text: 'Alles läuft' });
+  assert.deepEqual(L.lageSatz([], L.lageSammeln([lageDatei('etsy')], JETZT)), { stufe: 'ruhig', text: 'Nichts gemeldet' }, 'Wochenzahlen von Etsy sagen nichts über die Läufe');
+  assert.deepEqual(L.lageSatz([], L.lageSammeln([lageDatei('laeufe'), lageDatei('etsy')], new Date(2026, 10, 11, 9, 0))), { stufe: 'ruhig', text: 'Nichts gemeldet' }, 'alter Sender laeufe: nicht mehr „Alles läuft“');
+  assert.equal(L.heute(L.letzteMeldung(L.lageSammeln([lageDatei('laeufe'), lageDatei('etsy')], JETZT))), '2026-11-10');
+  assert.equal(L.letzteMeldung({}), null);
 
   const alt = L.jetztLeiter({ aufgaben: [], projekte: P, lage: L.lageSammeln([lageDatei('shop')], new Date(2026, 10, 13, 9, 0)), jetzt: new Date(2026, 10, 13, 9, 0) });
   assert.deepEqual(alt, [], 'ein stiller Sender löst nichts mehr aus');
+});
+
+test('Prüfer-Befunde: nichts raten, nichts durchlassen', () => {
+  // Projektdatei außerhalb von projekte/: die Zeile zählt nicht (der Pfad ginge sonst an die GitHub-API)
+  const md = '| [gut](projekte/gut.md) | haus | aktiv | – | – | x | 2026-11 |\n| [boese](../../../user) | haus | aktiv | – | – | x | 2026-11 |\n| [auch](projekte/../REGELN.md) | haus | aktiv | – | – | x | 2026-11 |';
+  assert.deepEqual(L.projekteLesen(md).map((p) => p.projekt), ['gut']);
+  // Zahlen: nur echte Zahlen, Anzahlen nie negativ
+  const d = L.lageLesen(JSON.stringify({ stand: '2026-11-10T06:00:00+01:00', daten: { tage7: { umsatz_eur: ' ', bestellungen: -3, sitzungen: [] }, tage30: { umsatz_eur: -12.5 },
+    artikel_aktiv: '5', bestand: [{ artikel: 'A', stueck: '' }, { artikel: 'B', stueck: -1 }, { artikel: 'C', stueck: 0 }] } }), 'shop.json').daten;
+  assert.deepEqual(d.tage7, { umsatz_eur: null, bestellungen: null, sitzungen: null });
+  assert.equal(d.tage30.umsatz_eur, -12.5, 'Geld darf negativ sein (Erstattung)');
+  assert.equal(d.artikel_aktiv, null); assert.deepEqual(d.bestand.map((b) => b.stueck), [null, null, 0]);
+  assert.deepEqual(L.knappe({ shop: { ok: true, stufe: 'frisch', daten: d } }).map((b) => b.artikel), ['C'], 'leer oder negativ ist nicht „nur noch 0“');
+  // Stand aus der Zukunft
+  const zukunft = L.lageLesen(JSON.stringify({ stand: '2026-11-10T12:00:00+01:00', daten: {} }), 'shop.json');
+  assert.equal(L.lageStufe(zukunft, JETZT), 'still'); assert.equal(L.lageStufe(zukunft, new Date(2026, 10, 10, 11, 55)), 'frisch', 'ein paar Minuten Uhrenabweichung sind in Ordnung');
+  // Namen wie in GERAETE.md, mit oder ohne Klammer
+  assert.equal(L.gleicherName('Portalfräse (Eigenbau)', 'Portalfräse'), true); assert.equal(L.gleicherName('mini-pc packplatz', 'Mini-PC Packplatz (SOYO M5)'), true);
+  assert.equal(L.gleicherName('Portalfräse', 'Fräse'), false); assert.equal(L.gleicherName('', ''), false);
+  // Geld im schmalen Feld
+  assert.deepEqual(L.euroKurz(197.9), { wert: '198', einheit: '€' }); assert.deepEqual(L.euroKurz(1410.71), { wert: '1,4', einheit: 'T€' });
+  assert.deepEqual(L.euroKurz(12840), { wert: '13', einheit: 'T€' }); assert.deepEqual(L.euroKurz(null), { wert: '–', einheit: '' });
+  // „zuletzt“ ohne erfundenen Tag, Sätze mit genau einem Punkt
+  assert.equal(L.zuletztText('2026-11-07', JETZT), 'Sa 7.11.'); assert.equal(L.zuletztText('2026-10', JETZT), 'im Oktober'); assert.equal(L.zuletztText('2025-07', JETZT), 'im Juli 2025');
+  assert.equal(L.zuletztText('bald', JETZT), '');
+  assert.equal(L.punkt('von Sa 7.11.'), 'von Sa 7.11.'); assert.equal(L.punkt('Wartet auf dich'), 'Wartet auf dich.');
+  const leiter = L.jetztLeiter({ aufgaben: [aufgabe(1, '[wecker] Uhr stellen', ['daniel'])], projekte: projekte(), lage: {}, jetzt: JETZT });
+  assert.equal(leiter[0].weil, 'wecker zuletzt bewegt im Juli.');
+  // Wochentage als Bereich
+  assert.deepEqual(L.laufPlanLesen('automatisch Mo–Fr 07:30, Cloud').tage, [1, 2, 3, 4, 5]);
+  assert.deepEqual(L.laufPlanLesen('automatisch Sa bis Mo 07:30').tage, [0, 1, 6]);
+  assert.deepEqual(L.laufPlanLesen('automatisch Mo-Mi und Sa 07:30').tage, [1, 2, 3, 6]);
 });
