@@ -25,7 +25,7 @@
 
 | Datum | Was |
 | --- | --- |
-| 2026-12-29 | Fassung 8: neues App-Symbol passend zur Zentrale, dazu eine randlose Fassung für Android. Bau mit `werkzeuge/symbol.py` |
+| 2026-12-29 | Fassung 8: neues App-Symbol passend zur Zentrale, dazu eine randlose Fassung für Android. Bau mit `werkzeuge/symbol.py`. Nachgezogen: Prüfsumme hinter jeder Symbol-Adresse, weil Chrome (seit 144) eine Symbol-Adresse als unveränderlich behandelt. Ein installiertes Symbol tauscht Chrome frühestens beim nächsten Prüfen (höchstens einmal in 24 Stunden, beim Öffnen) und erst, wenn die App zu ist, das Handy lädt und im WLAN ist; bei deutlich anderem Bild fragt es vorher |
 | 2026-12-29 | Fassung 7: Kommandozentrale. Entwurf mit drei Agenten (Datenfluss, Optik, Daniels Sicht), unabhängige Prüfung vor dem Merge |
 | 2026-12-21 | Fassung 6: echtes Logo (weiß auf Schwarz wie auf 3dmoll.de) im Kopf und im App-Symbol, Kopf schwarz |
 | 2026-12-21 | Fassung 5: neue Optik statt Beige (Daniel), Status als Meldeleuchte, dunkler Kopf, neues Symbol; Projektkarten brechen lange Texte um und kürzen den nächsten Schritt auf 3 Zeilen |
