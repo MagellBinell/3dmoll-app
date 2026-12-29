@@ -2,6 +2,7 @@ process.env.TZ = 'Europe/Berlin'; // Zeiten in den Tests sind Ortszeit Berlin, e
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const L = require('../logik.js');
@@ -357,6 +358,14 @@ test('Installierbar: Manifest und Service Worker nennen nur vorhandene Dateien, 
   const wurzel = (n) => new URL('../' + n, import.meta.url);
   const manifest = JSON.parse(readFileSync(wurzel('manifest.webmanifest'), 'utf8'));
   const png = (n) => { const b = readFileSync(wurzel(n)); return { breite: b.readUInt32BE(16), hoehe: b.readUInt32BE(20), farbart: b[25] }; };
+  // Jede Symbol-Adresse trägt die Prüfsumme ihrer Datei (werkzeuge/symbol.py). Chrome tauscht ein installiertes
+  // Symbol nur bei neuer Adresse; ohne die Prüfsumme bliebe nach einem neuen Bild das alte am Startbildschirm.
+  const summe = (n) => createHash('sha256').update(readFileSync(wurzel(n))).digest('hex').slice(0, 8);
+  for (const i of manifest.icons) {
+    const [name, v] = i.src.split('?v=');
+    assert.equal(v, summe(name), i.src + ': Prüfsumme passt nicht zur Datei, python3 werkzeuge/symbol.py --adressen');
+    i.src = name;
+  }
   for (const i of manifest.icons.filter((x) => x.type === 'image/png')) {
     const bild = png(i.src);
     assert.equal(bild.breite + 'x' + bild.hoehe, i.sizes, i.src + ' hat die Größe aus dem Manifest');
@@ -369,6 +378,10 @@ test('Installierbar: Manifest und Service Worker nennen nur vorhandene Dateien, 
   for (const n of dateien) assert.ok(readFileSync(wurzel(n)).length > 0, n + ' steht in sw.js, fehlt aber');
   for (const i of manifest.icons) assert.ok(dateien.includes(i.src), i.src + ' fehlt in DATEIEN von sw.js (sonst kein Symbol ohne Netz)');
   const html = readFileSync(wurzel('index.html'), 'utf8');
+  for (const m of html.matchAll(/<link rel="(?:icon|apple-touch-icon)" href="([^"]+)"/g)) {
+    const [name, v] = m[1].split('?v=');
+    assert.equal(v, summe(name), m[1] + ' in index.html: Prüfsumme passt nicht zur Datei');
+  }
   const stand = sw.match(/const STAND = '3dmoll-app-(\d+)'/)[1];
   assert.ok(html.includes('<dd>' + stand + '</dd>') && html.includes('Fassung ' + stand + ' ('), 'Fassung in index.html und STAND in sw.js gehören zusammen');
 });

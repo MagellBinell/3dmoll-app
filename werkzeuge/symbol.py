@@ -10,9 +10,17 @@ Zwei Formen:
   frei     (icon-192.png, icon-512.png, icon.svg): abgerundetes Quadrat, Ecken durchsichtig.
   randlos  (icon-randlos-192.png, icon-randlos-512.png): volle Fläche, alles Wichtige im inneren Kreis
            (80 % Durchmesser). Android schneidet daraus seine eigene Form (im Manifest „maskable“).
+
+Das Skript trägt hinter jede Symbol-Adresse in manifest.webmanifest und index.html die Prüfsumme der Datei ein
+(icon-192.png?v=1a2b3c4d). Grund: Chrome behandelt eine Symbol-Adresse seit Fassung 144 als unveränderlich und
+tauscht ein installiertes Symbol nur, wenn sich die Adresse ändert. Ändert sich das Bild nicht, bleibt die Adresse
+gleich und Chrome baut die App nicht unnötig neu. `--adressen` trägt nur die Prüfsummen nach, ohne neu zu zeichnen.
 """
 import base64
+import hashlib
 import io
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -103,11 +111,32 @@ def png(quelle, kante):
     return bild
 
 
+def pruefsumme(name):
+    return hashlib.sha256((WURZEL / name).read_bytes()).hexdigest()[:8]
+
+
+def adressen():
+    """Prüfsumme hinter jede Symbol-Adresse in Manifest und Seite schreiben."""
+    pfad = WURZEL / "manifest.webmanifest"
+    text = pfad.read_text(encoding="utf-8")
+    for eintrag in json.loads(text)["icons"]:
+        name = eintrag["src"].split("?")[0]
+        text = text.replace('"src": "' + eintrag["src"] + '"', '"src": "' + name + "?v=" + pruefsumme(name) + '"')
+    pfad.write_text(text, encoding="utf-8")
+    pfad = WURZEL / "index.html"
+    text = pfad.read_text(encoding="utf-8")
+    text = re.sub(r'(<link rel="(?:icon|apple-touch-icon)" href=")([^"?]+)(?:\?v=[0-9a-f]+)?"',
+                  lambda m: m.group(1) + m.group(2) + "?v=" + pruefsumme(m.group(2)) + '"', text)
+    pfad.write_text(text, encoding="utf-8")
+
+
 def main():
+    if "--adressen" in sys.argv:
+        return adressen()
     frei, randlos = svg(False), svg(True)
     (WURZEL / "icon.svg").write_text(frei, encoding="utf-8")
     if "--nur-svg" in sys.argv:
-        return
+        return adressen()
     for name, quelle, kante in (("icon-512.png", frei, 512), ("icon-192.png", frei, 192),
                                 ("icon-randlos-512.png", randlos, 512), ("icon-randlos-192.png", randlos, 192)):
         bild = png(quelle, kante)
@@ -115,6 +144,7 @@ def main():
             bild = bild.convert("RGB")          # volle Fläche, ohne Durchsicht
         bild.save(WURZEL / name, optimize=True)
         print(name, bild.size)
+    adressen()
 
 
 if __name__ == "__main__":
