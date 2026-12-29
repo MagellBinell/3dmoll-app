@@ -352,3 +352,23 @@ test('Prüfer-Befunde: nichts raten, nichts durchlassen', () => {
   assert.deepEqual(L.laufPlanLesen('automatisch Sa bis Mo 07:30').tage, [0, 1, 6]);
   assert.deepEqual(L.laufPlanLesen('automatisch Mo-Mi und Sa 07:30').tage, [1, 2, 3, 6]);
 });
+
+test('Installierbar: Manifest und Service Worker nennen nur vorhandene Dateien, Symbole stimmen', () => {
+  const wurzel = (n) => new URL('../' + n, import.meta.url);
+  const manifest = JSON.parse(readFileSync(wurzel('manifest.webmanifest'), 'utf8'));
+  const png = (n) => { const b = readFileSync(wurzel(n)); return { breite: b.readUInt32BE(16), hoehe: b.readUInt32BE(20), farbart: b[25] }; };
+  for (const i of manifest.icons.filter((x) => x.type === 'image/png')) {
+    const bild = png(i.src);
+    assert.equal(bild.breite + 'x' + bild.hoehe, i.sizes, i.src + ' hat die Größe aus dem Manifest');
+    // randlos („maskable“): Android schneidet selbst zu, deshalb volle Fläche ohne Durchsicht (PNG-Farbart 2 = RGB)
+    if (i.purpose === 'maskable') assert.equal(bild.farbart, 2, i.src + ' darf keine durchsichtigen Ecken haben');
+  }
+  assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'), 'randloses Symbol für Android fehlt');
+  const sw = readFileSync(wurzel('sw.js'), 'utf8');
+  const dateien = [...sw.slice(sw.indexOf('const DATEIEN'), sw.indexOf('];')).matchAll(/'([^']+)'/g)].map((m) => m[1]).filter((n) => n !== './');
+  for (const n of dateien) assert.ok(readFileSync(wurzel(n)).length > 0, n + ' steht in sw.js, fehlt aber');
+  for (const i of manifest.icons) assert.ok(dateien.includes(i.src), i.src + ' fehlt in DATEIEN von sw.js (sonst kein Symbol ohne Netz)');
+  const html = readFileSync(wurzel('index.html'), 'utf8');
+  const stand = sw.match(/const STAND = '3dmoll-app-(\d+)'/)[1];
+  assert.ok(html.includes('<dd>' + stand + '</dd>') && html.includes('Fassung ' + stand + ' ('), 'Fassung in index.html und STAND in sw.js gehören zusammen');
+});

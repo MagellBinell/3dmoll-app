@@ -45,7 +45,7 @@ Startseite am Handy.
 | `zeichen.js` | Zeichen als feste Inline-SVGs |
 | `app.js` | GitHub-Zugriffe, Zwischenspeicher, Zeichnen, Verdrahtung, Verlauf (Zurück-Geste) |
 | `schrift/` | Chakra Petch 400–700 (OFL, `OFL.txt`) |
-| `sw.js`, `manifest.webmanifest`, `icon*`, `logo.png` | Installierbar, startet ohne Netz |
+| `sw.js`, `manifest.webmanifest`, `icon*`, `logo.png` | Installierbar, startet ohne Netz. Das Symbol baut `werkzeuge/symbol.py` aus `logo.png` (Schriftzug über der Lichtkante): `icon-*.png` mit runden Ecken, `icon-randlos-*.png` volle Fläche für Android („maskable“, alles Wichtige im inneren Kreis). Nie von Hand ändern |
 | `tests/` | `logik.test.mjs` (Node), `oberflaeche.test.py` (Playwright gegen `nachbau.py`, die nachgebaute GitHub-API), `vorschau.py` (Bildschirmfotos mit echtem Stand aus einem lokalen Klon), `fixtures/` (erfunden, `lage/` = Dateien wie im Zweig `lage`) |
 
 ## Lesen und Schreiben bei GitHub
