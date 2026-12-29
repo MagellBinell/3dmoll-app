@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0a0a0a">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
 <meta name="robots" content="noindex, nofollow">
-<title>3DMOLL</title>
+<title>3DMOLL Zentrale</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -13,14 +14,65 @@
 </head>
 <body>
 <header class="kopf">
-  <h1><img src="logo.png" alt="3DMOLL" width="123" height="22"></h1>
-  <button class="knopf-flach" id="neu-laden" aria-label="Neu laden" title="Neu laden">⟳</button>
-  <button class="knopf-flach" id="zu-einstellungen" aria-label="Einstellungen" title="Einstellungen">⚙</button>
+  <h1><img src="logo.png" alt="3DMOLL" width="112" height="20"></h1>
+  <span class="kopf-tag" id="kopf-tag"></span>
+  <button class="knopf-flach" id="neu-laden" aria-label="Neu laden" title="Neu laden"><span data-zeichen="laden"></span></button>
+  <button class="knopf-flach" id="zu-einstellungen" aria-label="Einstellungen" title="Einstellungen"><span data-zeichen="regler"></span></button>
 </header>
+<div id="band" class="band" role="status" hidden></div>
 
 <main id="inhalt">
+  <!-- Zentrale: die Lage auf einen Blick -->
+  <section id="ansicht-zentrale" class="ansicht">
+    <div class="sicht" id="sicht" data-stufe="ok">
+      <div class="sterne" aria-hidden="true"></div>
+      <div class="horizont" aria-hidden="true"><span class="funke"></span></div>
+      <div class="lage">
+        <span class="leuchte ok" id="lage-leuchte" aria-hidden="true"></span>
+        <h2 id="lage-text">3DMOLL Zentrale</h2>
+        <span class="stand" id="lage-stand"></span>
+      </div>
+      <p id="lage-zeilen"></p>
+    </div>
+
+    <div class="jetzt" id="jetzt" hidden>
+      <div class="jetzt-kopf" id="jetzt-kopf">Jetzt dran</div>
+      <h3 id="jetzt-titel"></h3>
+      <p class="weil" id="jetzt-weil"></p>
+      <div class="knopfreihe">
+        <button class="knopf" id="jetzt-tun"></button>
+        <button class="knopf zweit" id="jetzt-spaeter">Nicht jetzt</button>
+      </div>
+    </div>
+
+    <div class="tableau" id="tableau" role="group" aria-label="Bereiche"></div>
+
+    <section class="block" id="wartet-block">
+      <h3 class="block-kopf"><span>Wartet auf dich</span><span class="zahl" id="wartet-zahl"></span></h3>
+      <ul id="wartet-liste" class="liste"></ul>
+      <p id="wartet-leer" class="leer" hidden>Nichts wartet auf dich.</p>
+      <button class="knopf-zeile" id="wartet-alle" hidden></button>
+    </section>
+
+    <div id="kacheln" class="kacheln"></div>
+
+    <dl class="typenschild" id="typenschild">
+      <div><dt>Hersteller</dt><dd>3DMOLL, Ulm</dd></div>
+      <div><dt>Typ</dt><dd>Zentrale</dd></div>
+      <div><dt>Fassung</dt><dd>7</dd></div>
+      <div><dt>Baujahr</dt><dd>2026</dd></div>
+    </dl>
+  </section>
+
+  <!-- Ein Bereich der Zentrale im Detail -->
+  <section id="ansicht-bereich" class="ansicht" hidden>
+    <button class="knopf-flach zurueck" id="bereich-zurueck">‹ Zentrale</button>
+    <h2 id="bereich-titel"></h2>
+    <div id="bereich-inhalt"></div>
+  </section>
+
   <!-- Aufgaben -->
-  <section id="ansicht-aufgaben" class="ansicht">
+  <section id="ansicht-aufgaben" class="ansicht" hidden>
     <div class="segmente" role="group" aria-label="Aufgaben filtern">
       <button data-fuer="daniel" aria-pressed="true">Für mich</button>
       <button data-fuer="claude" aria-pressed="false">Für Claude</button>
@@ -28,6 +80,10 @@
     </div>
     <ul id="aufgaben-liste" class="liste"></ul>
     <p id="aufgaben-leer" class="leer" hidden>Nichts offen.</p>
+    <details id="erledigt" class="kasten ruhig" hidden>
+      <summary><span class="name">Erledigt in 7 Tagen</span><span class="zahl" id="erledigt-zahl"></span></summary>
+      <ul id="erledigt-liste" class="punkte"></ul>
+    </details>
   </section>
 
   <!-- Projekte -->
@@ -83,15 +139,16 @@
       <button class="knopf zweit" id="p-fuer-mich">Für mich</button>
     </div>
 
-    <details><summary>Stand</summary><ul id="p-stand" class="punkte"></ul></details>
-    <details><summary>Offene Punkte</summary><ul id="p-offen" class="punkte"></ul></details>
+    <details class="klapp"><summary>Stand</summary><ul id="p-stand" class="punkte"></ul></details>
+    <details class="klapp"><summary>Offene Punkte</summary><ul id="p-offen" class="punkte"></ul></details>
+    <details class="klapp" id="p-logbuch-kasten" hidden><summary>Zuletzt geändert</summary><ul id="p-logbuch" class="punkte"></ul></details>
     <p><a id="p-link" target="_blank" rel="noopener">Projektdatei auf GitHub</a></p>
   </section>
 
   <!-- Neu -->
   <section id="ansicht-neu" class="ansicht" hidden>
     <h2>Neue Aufgabe</h2>
-    <textarea id="n-text" class="feld" rows="3" placeholder="Was soll passieren?"></textarea>
+    <textarea id="n-text" class="feld" rows="3" placeholder="Was soll passieren? Ein Stichwort reicht."></textarea>
     <label class="zeile">Projekt <select id="n-projekt" class="feld"></select></label>
     <div class="knopfreihe">
       <button class="knopf" id="n-an-claude">An Claude</button>
@@ -103,7 +160,7 @@
   <!-- Einstellungen -->
   <section id="ansicht-einstellungen" class="ansicht" hidden>
     <h2>Zugang zu GitHub</h2>
-    <p class="hinweis">Die App liest und schreibt direkt im Repo <b>MagellBinell/3DMOLL</b>. Dafür braucht sie einmal einen Schlüssel von GitHub. Er bleibt nur auf diesem Gerät gespeichert und geht nur an GitHub.</p>
+    <p class="hinweis">Die Zentrale liest und schreibt direkt im Repo <b>MagellBinell/3DMOLL</b>. Dafür braucht sie einmal einen Schlüssel von GitHub. Er bleibt nur auf diesem Gerät gespeichert und geht nur an GitHub.</p>
     <ol class="hinweis">
       <li>Auf github.com: Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.</li>
       <li>Repository access: Only select repositories → <b>3DMOLL</b>.</li>
@@ -116,20 +173,28 @@
       <button class="knopf zweit" id="e-loeschen">Schlüssel entfernen</button>
     </div>
     <p id="e-stand" class="hinweis"></p>
-    <p class="hinweis">Fassung 6 (2026-12-21)</p>
+
+    <h3>Sender</h3>
+    <p class="hinweis">Zahlen aus Shops, Kalender und Läufen kommen nicht live, sondern von Sendern: Läufe und Melder schreiben ihren Stand ins Repo (Zweig „lage“), die Zentrale liest ihn. Jede Zahl trägt deshalb ihren Zeitpunkt.</p>
+    <div id="e-sender" class="senderliste"></div>
+    <p id="e-sender-leer" class="leer" hidden>Noch kein Sender.</p>
+
+    <p class="hinweis">Fassung 7 (2026-12-29)</p>
   </section>
 </main>
 
 <nav class="leiste" aria-label="Bereiche">
-  <button data-ansicht="aufgaben" aria-current="page">Aufgaben</button>
-  <button data-ansicht="projekte">Projekte</button>
-  <button data-ansicht="werkzeuge">Werkzeuge</button>
-  <button data-ansicht="neu">+ Neu</button>
+  <button data-ansicht="zentrale" aria-current="page"><span data-zeichen="zentrale"></span>Zentrale</button>
+  <button data-ansicht="aufgaben"><span data-zeichen="aufgaben"></span>Aufgaben</button>
+  <button data-ansicht="neu" class="plus" aria-label="Neue Aufgabe" title="Neue Aufgabe"><span data-zeichen="plus"></span></button>
+  <button data-ansicht="projekte"><span data-zeichen="projekte"></span>Projekte</button>
+  <button data-ansicht="werkzeuge"><span data-zeichen="werkzeuge"></span>Werkzeuge</button>
 </nav>
 
 <div id="meldung" class="meldung" role="status" hidden></div>
 
 <script src="logik.js"></script>
+<script src="zeichen.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

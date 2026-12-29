@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "sender": "termine",
+  "schreiber": "Lage-Lauf",
+  "stand": "2026-11-10T06:41:00+01:00",
+  "geprueft": "2026-11-10T06:41:00+01:00",
+  "gueltig_min": 780,
+  "fehler": "",
+  "daten": {
+    "termine": [
+      { "von": "2026-11-07", "bis": "2026-11-14", "titel": "Ferien" },
+      { "von": "2026-11-10T16:45:00+01:00", "bis": "2026-11-10T18:45:00+01:00", "titel": "Turnen" },
+      { "von": "2026-11-11", "titel": "Geburtstag" }
+    ]
+  }
+}

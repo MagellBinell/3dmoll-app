@@ -1,6 +1,7 @@
 /* Hält nur die App selbst vor (startet ohne Netz). Daten von GitHub werden nie zwischengespeichert. */
-const STAND = '3dmoll-app-6';
-const DATEIEN = ['./', 'index.html', 'app.css', 'logik.js', 'app.js', 'manifest.webmanifest', 'logo.png', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const STAND = '3dmoll-app-7';
+const DATEIEN = ['./', 'index.html', 'app.css', 'logik.js', 'zeichen.js', 'app.js', 'manifest.webmanifest', 'logo.png', 'icon.svg', 'icon-192.png', 'icon-512.png',
+  'schrift/chakra-petch-400.woff2', 'schrift/chakra-petch-500.woff2', 'schrift/chakra-petch-600.woff2', 'schrift/chakra-petch-700.woff2'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(STAND).then((c) => c.addAll(DATEIEN))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((n) => n !== STAND).map((n) => caches.delete(n)))));
