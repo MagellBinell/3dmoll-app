@@ -154,6 +154,480 @@
     return { bereiche: bereiche.filter((b) => b.eintraege.length), klaeren };
   }
 
+  /* ---------- Tabellen allgemein (GERAETE.md und andere) ---------- */
+
+  function zellen(zeile) {
+    return String(zeile).trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((x) => x.trim());
+  }
+
+  /* Alle Tabellen einer Markdown-Datei: [{ titel, kopf, zeilen: [{ roh, text, link }] }].
+     titel ist die letzte Überschrift (## oder ###) vor der Tabelle. */
+  function tabellenLesen(md) {
+    const aus = [];
+    let titel = '', akt = null;
+    String(md || '').split('\n').forEach((z) => {
+      if (/^#{2,3} /.test(z)) { titel = z.replace(/^#+ /, '').trim(); akt = null; return; }
+      const s = z.trim();
+      if (!s.startsWith('|')) { akt = null; return; }
+      const c = zellen(s);
+      if (!akt) { akt = { titel, kopf: c.map(klartext), zeilen: [] }; aus.push(akt); return; }
+      if (c.every((x) => /^:?-{3,}:?$/.test(x))) return;
+      akt.zeilen.push({ roh: c, text: c.map(klartext), link: c.map(linkAus) });
+    });
+    return aus.filter((t) => t.zeilen.length);
+  }
+
+  /* Wozu eine Maschine oder ein Gerät zählt: bestimmt nur das Symbol. */
+  function maschinenArt(name) {
+    const n = String(name || '').toLowerCase();
+    if (/fräse|fraese|cnc/.test(n)) return 'fraese';
+    if (/laser|atomstack/.test(n)) return 'laser';
+    if (/photon|resin|harz/.test(n)) return 'resin';
+    if (/bambu|prusa|3d-druck|drucker/.test(n)) return 'drucker';
+    if (/spritzguss|presse/.test(n)) return 'presse';
+    return 'maschine';
+  }
+  function geraetArt(name) {
+    const n = String(name || '').toLowerCase();
+    if (/handy|telefon|smartphone/.test(n)) return 'handy';
+    if (/laptop|notebook/.test(n)) return 'laptop';
+    if (/logo!|sps|steuerung/.test(n)) return 'steuerung';
+    if (/fritz|router/.test(n)) return 'netz';
+    return 'rechner';
+  }
+
+  /* „Name (Zusatz)“ trennen; ohne Klammer bleibt alles Name. */
+  function nameTeilen(s) {
+    const m = String(s || '').match(/^(.*?)\s*\((.*)\)\s*$/);
+    return m && m[1] ? { name: m[1].trim(), zusatz: m[2].trim() } : { name: String(s || '').trim(), zusatz: '' };
+  }
+
+  /* GERAETE.md: Geräte (zum Arbeiten und eigenständige), Maschinen, Konten. Spalten werden am Kopf erkannt. */
+  function geraeteLesen(md) {
+    const tab = tabellenLesen(md);
+    const spalte = (t, ...anfaenge) => t.kopf.findIndex((k) => anfaenge.some((a) => k.toLowerCase().startsWith(a)));
+    const strich = (x) => (!x || x === '–' || x === '-' ? '' : x);
+    const aus = { geraete: [], maschinen: [], dienste: [] };
+    tab.forEach((t) => {
+      const titel = t.titel.toLowerCase();
+      const iProjekt = spalte(t, 'projekt');
+      if (titel.startsWith('geräte')) {
+        const iName = spalte(t, 'gerät'), iRolle = spalte(t, 'rolle', 'aufgabe'), iHinweis = spalte(t, 'besonderheiten', 'hinweis');
+        if (iName < 0) return;
+        t.zeilen.forEach((z) => {
+          const n = nameTeilen(z.text[iName]);
+          aus.geraete.push({
+            name: n.name, zusatz: n.zusatz, art: geraetArt(z.text[iName]), eigen: titel.includes('eigenständig'),
+            rolle: strich(z.text[iRolle]), hinweis: strich(z.text[iHinweis]), projekt: iProjekt < 0 ? '' : strich(z.text[iProjekt]),
+          });
+        });
+      } else if (titel.startsWith('maschinen')) {
+        const iName = spalte(t, 'maschine'), iDaten = spalte(t, 'daten');
+        if (iName < 0) return;
+        t.zeilen.forEach((z) => {
+          const n = nameTeilen(z.text[iName]);
+          aus.maschinen.push({
+            name: n.name, art: maschinenArt(z.text[iName]),
+            daten: [n.zusatz, strich(z.text[iDaten])].filter(Boolean).join('. '),
+            projekt: iProjekt < 0 ? '' : strich(z.text[iProjekt]),
+          });
+        });
+      } else if (titel.startsWith('konten')) {
+        const iName = spalte(t, 'dienst'), iWofuer = spalte(t, 'wofür'), iHinweis = spalte(t, 'hinweis');
+        if (iName < 0) return;
+        t.zeilen.forEach((z) => aus.dienste.push({ name: z.text[iName], wofuer: strich(z.text[iWofuer]), hinweis: strich(z.text[iHinweis]) }));
+      }
+    });
+    return aus;
+  }
+
+  /* ---------- Feste Läufe: Zeitplan und letzter Stand aus den Texten in WERKZEUGE.md ---------- */
+
+  const TAGE = { so: 0, mo: 1, di: 2, mi: 3, do: 4, fr: 5, sa: 6 };
+  const TAG_KURZ = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+
+  /* Spalte „So nutzt du es“ eines Laufs, z. B. „automatisch Mo und Do 18:46, Cloud“.
+     art: zeitplan | intervall | dauernd | einmalig | '' (nicht erkannt). tage: null = täglich. */
+  function laufPlanLesen(nutzung) {
+    const s = String(nutzung || '');
+    const klein = s.toLowerCase();
+    const zeiten = (s.match(/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/g) || []).map((z) => z.padStart(5, '0'));
+    const ort = /mini-pc/i.test(s) ? 'Mini-PC' : /cloud/i.test(s) ? 'Cloud' : '';
+    const leer = { art: '', tage: null, zeiten, ort, minuten: 0, datum: '' };
+    const einmal = klein.match(/einmalig\s+(\d{4}-\d{2}-\d{2})/);
+    if (einmal) return { ...leer, art: 'einmalig', datum: einmal[1] };
+    if (/\bdauernd\b/.test(klein)) return { ...leer, art: 'dauernd' };
+    const iv = klein.match(/alle\s+(\d+)\s*(h|std|stunden?|min|minuten)\b/);
+    if (iv) return { ...leer, art: 'intervall', minuten: Number(iv[1]) * (iv[2].startsWith('min') ? 1 : 60) };
+    if (!zeiten.length) return leer;
+    const vor = s.slice(0, s.search(/\b\d{1,2}:\d{2}\b/));
+    const tage = [];
+    (vor.match(/\b(?:Mo|Di|Mi|Do|Fr|Sa|So)\b/g) || []).forEach((k) => { const t = TAGE[k.toLowerCase()]; if (!tage.includes(t)) tage.push(t); });
+    if (tage.length) return { ...leer, art: 'zeitplan', tage: tage.sort((a, b) => a - b) };
+    if (/täglich/.test(klein)) return { ...leer, art: 'zeitplan', tage: null };
+    return leer;
+  }
+
+  /* Nächster Termin eines Zeitplans nach „jetzt“ (Ortszeit des Geräts), sonst null. */
+  function naechsterLauf(plan, jetzt) {
+    if (!plan || plan.art !== 'zeitplan' || !plan.zeiten.length) return null;
+    const ab = jetzt || new Date();
+    let best = null;
+    for (let d = 0; d <= 7; d++) {
+      plan.zeiten.forEach((z) => {
+        const [h, m] = z.split(':').map(Number);
+        const t = new Date(ab.getFullYear(), ab.getMonth(), ab.getDate() + d, h, m, 0, 0);
+        if (t <= ab) return;
+        if (plan.tage && !plan.tage.includes(t.getDay())) return;
+        if (!best || t < best) best = t;
+      });
+      if (best) break;
+    }
+    return best;
+  }
+
+  /* Spalte „Stand“ eines Laufs: wann zuletzt und ob ohne Fehler. ok: true | false | null (steht nicht da). */
+  function laufStandLesen(stand) {
+    const s = String(stand || '');
+    const m = s.match(/(?:zuletzt|gelaufen|erster lauf)\s+(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?/i);
+    let ok = null;
+    if (/ohne fehler|vollständig|wie geplant/i.test(s)) ok = true;
+    else if (/fehlgeschlagen|abgebrochen|nicht erreichbar|mit fehler/i.test(s)) ok = false;
+    return { zuletzt: m ? m[1] : '', uhrzeit: m && m[2] ? m[2] : '', ok };
+  }
+
+  /* ---------- Zahlen, Zeiten ---------- */
+
+  function zahl(n, stellen) {
+    const x = Number(n);
+    if (!isFinite(x)) return '–';
+    const fest = Math.abs(x).toFixed(stellen || 0).split('.');
+    const ganz = fest[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    return (x < 0 ? '−' : '') + ganz + (fest[1] ? ',' + fest[1] : '');
+  }
+  /* Beträge: unter 1.000 € mit Cent, darüber gerundet (auf dem Handy zählt die Größenordnung). */
+  function euro(n) {
+    const x = Number(n);
+    if (!isFinite(x)) return '–';
+    return zahl(x, Math.abs(x) < 1000 && x % 1 !== 0 ? 2 : 0) + ' €';
+  }
+
+  function zeitLesen(iso) {
+    if (!iso) return null;
+    const d = new Date(iso);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  /* „vor 5 min“, „vor 3 h“, „gestern“, „vor 4 Tagen“. */
+  function alterText(zeit, jetzt) {
+    const d = zeit instanceof Date ? zeit : zeitLesen(zeit);
+    if (!d) return '';
+    const min = Math.round(((jetzt || new Date()) - d) / 60000);
+    if (min < 2) return 'gerade eben';
+    if (min < 60) return 'vor ' + min + ' min';
+    const h = Math.round(min / 60);
+    if (h < 24) return 'vor ' + h + ' h';
+    const t = Math.round(h / 24);
+    return t === 1 ? 'gestern' : 'vor ' + t + ' Tagen';
+  }
+  /* Ganze Kalendertage von „jetzt“ bis zum Tag von d: 0 heute, 1 morgen, −1 gestern. */
+  function tageBis(d, jetzt) {
+    const a = jetzt || new Date();
+    const von = new Date(a.getFullYear(), a.getMonth(), a.getDate());
+    const bis = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    return Math.round((bis - von) / 86400000);
+  }
+  function uhrzeit(d) {
+    const p = (n) => String(n).padStart(2, '0');
+    return p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  /* „heute“, „morgen“, „Do 31.12.“ */
+  function tagText(d, jetzt) {
+    const n = tageBis(d, jetzt);
+    if (n === 0) return 'heute';
+    if (n === 1) return 'morgen';
+    if (n === -1) return 'gestern';
+    return TAG_KURZ[d.getDay()] + ' ' + d.getDate() + '.' + (d.getMonth() + 1) + '.';
+  }
+  /* Datum ohne Uhrzeit („2026-12-30“) als Ortszeit lesen, nicht als UTC. */
+  function tagLesen(s) {
+    const m = String(s || '').match(/^(\d{4})-(\d{2})(?:-(\d{2}))?/);
+    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3] || 1)) : null;
+  }
+
+  /* ---------- Bereiche der Zentrale ---------- */
+
+  /* Jedes Projekt und jede Aufgabe gehört über ihr Bereichs-Label zu genau einem Bereich der Zentrale. */
+  const BEREICHE = [
+    { id: 'verkauf', name: 'Verkauf', zeichen: 'verkauf', labels: ['gewerbe', 'kunden'], werkzeuge: /^(verkauf|bestell)/i },
+    { id: 'werkstatt', name: 'Werkstatt', zeichen: 'werkstatt', labels: ['werkstatt', 'elektronik', 'steuerung'], werkzeuge: /^werkstatt/i },
+    { id: 'programme', name: 'Programme', zeichen: 'programme', labels: ['software'], werkzeuge: /web-apps|^programme/i },
+    { id: 'familie', name: 'Familie', zeichen: 'familie', labels: ['haus'], werkzeuge: /^(haus|familie)/i },
+    { id: 'automatik', name: 'Läuft von selbst', zeichen: 'automatik', labels: [], werkzeuge: /^feste läufe/i },
+    { id: 'geraete', name: 'Geräte', zeichen: 'geraete', labels: ['zentrale'], werkzeuge: /^(claude|geräte)/i },
+  ];
+  /* Abschnitt aus WERKZEUGE.md → Bereich der Zentrale, am Anfang der Überschrift erkannt (sonst ''). */
+  function bereichVonWerkzeugen(titel) {
+    const b = BEREICHE.find((x) => x.werkzeuge.test(String(titel || '')));
+    return b ? b.id : '';
+  }
+  function bereichVonLabel(label) {
+    const b = BEREICHE.find((x) => x.labels.includes(label));
+    return b ? b.id : '';
+  }
+  /* Bereich einer Aufgabe: erst ihr Projekt (dessen Bereich aus PROJEKTE.md), sonst ihr Bereichs-Label. */
+  function bereichVonAufgabe(a, projekte) {
+    const p = (projekte || []).find((x) => x.projekt === a.projekt);
+    if (p && bereichVonLabel(p.bereich)) return bereichVonLabel(p.bereich);
+    for (const l of a.labels || []) { const b = bereichVonLabel(l); if (b) return b; }
+    return '';
+  }
+
+  /* ---------- Projekte: wie lange still ---------- */
+
+  /* „Zuletzt“ aus PROJEKTE.md als Datum: „2026-12-28“ der Tag, „2026-10“ das Monatsende (im Zweifel jünger). */
+  function zuletztLesen(s) {
+    const m = String(s || '').match(/^(\d{4})-(\d{2})(?:-(\d{2}))?$/);
+    if (!m) return null;
+    return m[3] ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(Number(m[1]), Number(m[2]), 0);
+  }
+  function stillSeitTagen(p, jetzt) {
+    const d = zuletztLesen(p.zuletzt);
+    return d ? Math.max(0, -tageBis(d, jetzt)) : null;
+  }
+  /* Aktiv gemeldet, aber seit „grenze“ Tagen nicht angefasst. */
+  function schlafende(projekte, jetzt, grenze) {
+    return (projekte || []).filter((p) => p.status === 'aktiv')
+      .map((p) => ({ projekt: p, tage: stillSeitTagen(p, jetzt) }))
+      .filter((x) => x.tage !== null && x.tage >= (grenze || 30))
+      .sort((a, b) => b.tage - a.tage);
+  }
+
+  /* ---------- Logbuch: die letzten Änderungen im Repo (Commits) ---------- */
+
+  /* Erste Zeile der Commit-Nachricht: „<projekt>: was passiert ist“. Läufe, die nur den Stand der Zentrale
+     schreiben („lage: …“), und Merges gehören nicht ins Logbuch. */
+  function logbuchLesen(commits, projekte) {
+    const namen = new Set((projekte || []).map((p) => p.projekt));
+    const aus = [];
+    (commits || []).forEach((c) => {
+      const k = c && c.commit;
+      if (!k || !k.message) return;
+      const zeile = String(k.message).split('\n')[0].trim();
+      if (!zeile || /^merge /i.test(zeile) || /^lage\b/i.test(zeile)) return;
+      const m = zeile.match(/^\[?([\wäöüÄÖÜß.-]{2,40})\]?:\s+(.+)$/);
+      const kurz = m ? m[1].toLowerCase() : '';
+      const projekt = namen.has(kurz) ? kurz : '';
+      aus.push({
+        zeit: zeitLesen((k.committer && k.committer.date) || (k.author && k.author.date)),
+        projekt, thema: projekt || kurz, text: (m ? m[2] : zeile).replace(/\s*\(App\)\s*$/, ''),
+        wer: (k.author && k.author.name) || '', vonApp: /\(App\)\s*$/.test(zeile),
+      });
+    });
+    return aus.filter((e) => e.zeit).sort((a, b) => b.zeit - a.zeit);
+  }
+  /* Änderungen je Tag für die letzten „tage“ Tage (ältester zuerst) und die bewegtesten Projekte. */
+  function bewegung(logbuch, tage, jetzt) {
+    const n = tage || 7;
+    const proTag = Array.from({ length: n }, (_, i) => ({ tag: new Date((jetzt || new Date()).getFullYear(), (jetzt || new Date()).getMonth(), (jetzt || new Date()).getDate() - (n - 1 - i)), zahl: 0 }));
+    const proProjekt = {};
+    (logbuch || []).forEach((e) => {
+      const d = -tageBis(e.zeit, jetzt);
+      if (d < 0 || d >= n) return;
+      proTag[n - 1 - d].zahl++;
+      if (e.projekt) proProjekt[e.projekt] = (proProjekt[e.projekt] || 0) + 1;
+    });
+    const projekte = Object.entries(proProjekt).map(([projekt, zahl]) => ({ projekt, zahl })).sort((a, b) => b.zahl - a.zahl || a.projekt.localeCompare(b.projekt));
+    return { proTag, projekte, gesamt: proTag.reduce((s, t) => s + t.zahl, 0) };
+  }
+
+  /* ---------- Lage: Zweig „lage“ im Repo 3DMOLL ---------- */
+
+  /* Im Zweig „lage“ liegt je Quelle eine Datei <sender>.json, geschrieben von einem Lauf oder Melder
+     (werkzeuge/lage.py in 3DMOLL, Format in LAGE.md):
+       { "schema": 1, "sender": "shop", "schreiber": "Lage-Lauf", "stand": "2026-12-29T06:41:12+01:00",
+         "geprueft": "…", "gueltig_min": 780, "fehler": "", "daten": { … } }
+     Gelesen wird streng: Unbekanntes fällt weg, Falsches wird leer, statt die Anzeige zu stören. */
+  const text = (v, max) => (v === null || v === undefined ? '' : String(v).replace(/\s+/g, ' ').trim().slice(0, max || 160));
+  const num = (v) => { const x = Number(v); return v === null || v === undefined || v === '' || typeof v === 'boolean' || !isFinite(x) ? null : x; };
+  const liste = (v, max) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object' && !Array.isArray(x)).slice(0, max || 50) : []);
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+  const zeitraum = (v) => { const o = obj(v); return { umsatz_eur: num(o.umsatz_eur), bestellungen: num(o.bestellungen), sitzungen: num(o.sitzungen) }; };
+  const woche = (v) => { const o = obj(v); return { besuche: num(o.besuche), bestellungen: num(o.bestellungen), umsatz_eur: num(o.umsatz_eur), konversion_proz: num(o.konversion_proz) }; };
+  const NUR_TAG = /^\d{4}-\d{2}-\d{2}$/;
+  const zeitpunkt = (v) => { const t = text(v, 30); return t && (NUR_TAG.test(t) ? tagLesen(t) : zeitLesen(t)) ? t : ''; };
+
+  const SENDER = {
+    shop: (d) => ({
+      offen: liste(d.offen, 30).map((x) => ({
+        nr: text(x.nr, 20), datum: zeitpunkt(x.datum), land: text(x.land, 3), betrag_eur: num(x.betrag_eur),
+        posten: liste(x.posten, 12).map((q) => ({ artikel: text(q.artikel, 120), menge: num(q.menge) })).filter((q) => q.artikel),
+      })),
+      heute: zeitraum(d.heute), tage7: zeitraum(d.tage7), tage30: zeitraum(d.tage30),
+      artikel_aktiv: num(d.artikel_aktiv),
+      bestand: liste(d.bestand, 60).map((x) => ({ artikel: text(x.artikel, 120), stueck: num(x.stueck) })).filter((x) => x.artikel),
+    }),
+    etsy: (d) => ({ woche_bis: NUR_TAG.test(text(d.woche_bis, 10)) ? text(d.woche_bis, 10) : '', ...woche(d),
+      ads_besuche: num(d.ads_besuche), artikel_aktiv: num(d.artikel_aktiv), vorwoche: d.vorwoche ? woche(d.vorwoche) : null }),
+    versand: (d) => ({
+      bereit: num(d.bereit), aelteste: zeitpunkt(d.aelteste), automat: text(d.automat, 30),
+      posten: liste(d.posten, 30).map((x) => ({ artikel: text(x.artikel, 120), menge: num(x.menge), seit: zeitpunkt(x.seit), kanal: text(x.kanal, 20) })).filter((x) => x.artikel),
+    }),
+    laeufe: (d) => ({ laeufe: liste(d.laeufe, 40).map((x) => ({
+      name: text(x.name, 80), ort: text(x.ort, 30), aktiv: x.aktiv !== false,
+      zuletzt: zeitpunkt(x.zuletzt), naechster: zeitpunkt(x.naechster),
+      ende: ['ok', 'fehler', 'nie'].includes(x.ende) ? x.ende : 'nie', hinweis: text(x.hinweis, 160) })).filter((x) => x.name) }),
+    termine: (d) => ({ termine: liste(d.termine, 40).map((x) => ({ von: zeitpunkt(x.von), bis: zeitpunkt(x.bis), titel: text(x.titel, 60), ganztags: NUR_TAG.test(text(x.von, 30)) }))
+      .filter((x) => x.titel && x.von) }),
+    programme: (d) => ({ seiten: liste(d.seiten, 40).map((x) => ({ name: text(x.name, 60), erreichbar: x.erreichbar === true ? true : x.erreichbar === false ? false : null })).filter((x) => x.name) }),
+    maschinen: (d) => ({ maschinen: liste(d.maschinen, 20).map((x) => ({
+      name: text(x.name, 60), zustand: text(x.zustand, 20).toLowerCase(), auftrag: text(x.auftrag, 100),
+      fortschritt_proz: num(x.fortschritt_proz) === null ? null : Math.min(100, Math.max(0, num(x.fortschritt_proz))),
+      rest_min: num(x.rest_min) })).filter((x) => x.name) }),
+    geraete: (d) => ({ geraete: liste(d.geraete, 20).map((x) => ({ name: text(x.name, 60), online: x.online === true, zuletzt: zeitpunkt(x.zuletzt), hinweis: text(x.hinweis, 120) })).filter((x) => x.name) }),
+  };
+  const SENDER_NAMEN = Object.keys(SENDER);
+
+  /* Eine Lagedatei lesen. Unbekannter Sender oder kaputter Inhalt: ok = false mit Grund. */
+  function lageLesen(inhalt, dateiname) {
+    const name = text(dateiname || '', 60).replace(/\.json$/, '');
+    const aus = { name, ok: false, schreiber: '', stand: null, geprueft: null, gueltigMin: 0, fehler: '', daten: null, grund: '' };
+    if (!SENDER[name]) return { ...aus, grund: 'unbekannter Sender' };
+    let roh;
+    try { roh = JSON.parse(inhalt); } catch { return { ...aus, grund: 'kein gültiges JSON' }; }
+    const o = obj(roh);
+    const stand = zeitLesen(o.stand);
+    if (!stand || !/(?:Z|[+-]\d{2}:\d{2})$/.test(String(o.stand))) return { ...aus, schreiber: text(o.schreiber, 40), grund: '„stand“ fehlt oder hat keine Zeitzone' };
+    return {
+      name, ok: true, schreiber: text(o.schreiber, 40), stand, geprueft: zeitLesen(o.geprueft) || stand,
+      gueltigMin: num(o.gueltig_min) > 0 ? num(o.gueltig_min) : 1440, fehler: text(o.fehler, 200),
+      daten: SENDER[name](obj(o.daten)), grund: '',
+    };
+  }
+
+  /* Wie frisch ein Sender ist: frisch (innerhalb der Gültigkeit), alt (darüber: Zahl bleibt, wird aber als alt
+     gezeigt), still (über dem Dreifachen oder unlesbar: kein Signal). Nie eine Zahl ohne Zeitpunkt. */
+  function lageStufe(datei, jetzt) {
+    if (!datei || !datei.ok) return 'still';
+    const min = ((jetzt || new Date()) - datei.stand) / 60000;
+    if (min <= datei.gueltigMin) return 'frisch';
+    return min <= 3 * datei.gueltigMin ? 'alt' : 'still';
+  }
+
+  /* Alle gelesenen Dateien als { sender: { …datei, stufe } }. */
+  function lageSammeln(dateien, jetzt) {
+    const aus = {};
+    (dateien || []).forEach((d) => { if (d && d.name) aus[d.name] = { ...d, stufe: lageStufe(d, jetzt) }; });
+    return aus;
+  }
+  /* Daten eines Senders, solange er nicht still ist; sonst null. */
+  function lageDaten(lage, sender) {
+    const d = lage && lage[sender];
+    return d && d.ok && d.stufe !== 'still' ? d.daten : null;
+  }
+
+  /* Termin als Datum (Beginn); ganztägige stehen um 00:00 Ortszeit. */
+  function terminZeit(t) { return t.ganztags ? tagLesen(t.von) : zeitLesen(t.von); }
+  /* Termine ab jetzt, der Reihe nach, höchstens „tage“ Tage voraus. Vergangene Uhrzeit-Termine von heute
+     fallen weg, laufende mehrtägige (Ferien) bleiben bis zu ihrem Ende. */
+  function termineAb(termine, jetzt, tage) {
+    const n = jetzt || new Date();
+    return (termine || []).map((t) => ({ ...t, zeit: terminZeit(t), ende: t.bis ? (NUR_TAG.test(t.bis) ? tagLesen(t.bis) : zeitLesen(t.bis)) : null }))
+      .filter((t) => {
+        if (!t.zeit) return false;
+        const bis = tageBis(t.zeit, n);
+        if (bis > (tage === undefined ? 7 : tage)) return false;
+        if (bis > 0) return true;
+        if (bis === 0) return t.ganztags || (t.ende || t.zeit) >= n;
+        return Boolean(t.ganztags && t.ende && tageBis(t.ende, n) >= 0); // „bis“ ist der letzte Tag, einschließlich
+      })
+      .sort((a, b) => a.zeit - b.zeit || Number(b.ganztags) - Number(a.ganztags));
+  }
+
+  /* ---------- „Jetzt“: das Eine, was als Nächstes dran ist ---------- */
+
+  /* Feste Leiter, der erste Treffer steht oben. Nichts wird geraten: jede Stufe liest nur, was im Repo steht.
+       1 Versand       eine Bestellung wartet (Lage: versand, shop)
+       2 Störung       ein Lauf ist fehlgeschlagen (Lage: laeufe)
+       3 Knapp         Bestand von 2 oder weniger (Lage: shop)
+       4 Dein Ja       Aufgabe für Daniel mit Label „marketing“ oder „belege“: Claude wartet nur auf die Freigabe
+       5 Geld zuerst   Aufgabe für Daniel im Bereich Verkauf oder zu einem Geld-Projekt (REGELN.md, „Geschäft“)
+       6 In Bewegung   übrige Aufgaben für Daniel
+     In den Stufen 4 bis 6 zuerst das Projekt, das zuletzt bewegt wurde, dann die zuletzt geänderte Aufgabe.
+     „blockiert“ und für heute weggeschobene Aufgaben fallen heraus. */
+  const GELD_PROJEKTE = ['solarsketch'];
+  const JA_LABELS = ['marketing', 'belege'];
+  const KNAPP_AB = 2;
+
+  function versandZahl(lage) {
+    const v = lageDaten(lage, 'versand'), s = lageDaten(lage, 'shop');
+    if (!v && !s) return null;
+    return ((v && v.bereit) || 0) + (s ? s.offen.length : 0);
+  }
+  function knappe(lage) {
+    const s = lageDaten(lage, 'shop');
+    return s ? s.bestand.filter((b) => b.stueck !== null && b.stueck <= KNAPP_AB) : [];
+  }
+  function gestoerteLaeufe(lage) {
+    const l = lageDaten(lage, 'laeufe');
+    return l ? l.laeufe.filter((x) => x.aktiv && x.ende === 'fehler') : [];
+  }
+
+  function jetztLeiter(e) {
+    const jetzt = e.jetzt || new Date();
+    const lage = e.lage || {};
+    const aus = [];
+
+    const n = versandZahl(lage);
+    if (n) {
+      const v = lageDaten(lage, 'versand'), s = lageDaten(lage, 'shop');
+      const daten = [v && v.aelteste, ...(s ? s.offen.map((x) => x.datum) : [])].filter(Boolean).sort();
+      const d = daten.length ? (tagLesen(daten[0]) || zeitLesen(daten[0])) : null;
+      aus.push({ stufe: 1, art: 'versand', titel: n === 1 ? '1 Bestellung wartet auf Versand' : n + ' Bestellungen warten auf Versand',
+        weil: d ? 'Die älteste ist von ' + tagText(d, jetzt) + '.' : 'Paket fertig machen, dann Label drucken.', bereich: 'verkauf' });
+    }
+    gestoerteLaeufe(lage).forEach((l) => {
+      aus.push({ stufe: 2, art: 'stoerung', titel: l.name + ' ist fehlgeschlagen', weil: l.hinweis || 'Der letzte Lauf endete mit einem Fehler.', bereich: 'automatik' });
+    });
+    knappe(lage).forEach((b) => {
+      aus.push({ stufe: 3, art: 'knapp', titel: b.artikel + ': nur noch ' + b.stueck, weil: 'Nachfüllen, bevor der Artikel leer läuft.', bereich: 'verkauf' });
+    });
+
+    const projekte = e.projekte || [];
+    const bewegt = (a) => { const p = projekte.find((x) => x.projekt === a.projekt); const d = p ? zuletztLesen(p.zuletzt) : null; return d ? d.getTime() : 0; };
+    const weg = e.verschoben || {};
+    const meine = (e.aufgaben || []).filter((a) => a.fuer === 'daniel' && !a.blockiert && weg[a.nr] !== heute(jetzt));
+    const reihe = (l) => [...l].sort((a, b) => bewegt(b) - bewegt(a) || String(b.geaendert).localeCompare(String(a.geaendert)) || b.nr - a.nr);
+    const stufeVon = (a) => {
+      if ((a.labels || []).some((l) => JA_LABELS.includes(l))) return 4;
+      if (bereichVonAufgabe(a, projekte) === 'verkauf' || GELD_PROJEKTE.includes(a.projekt)) return 5;
+      return 6;
+    };
+    const grund = (a, stufe) => {
+      const p = projekte.find((x) => x.projekt === a.projekt);
+      const d = p ? zuletztLesen(p.zuletzt) : null;
+      const zuletzt = p && d ? a.projekt + ' zuletzt bewegt ' + tagText(d, jetzt) : '';
+      if (stufe === 4) return 'Claude wartet nur auf dein Ja.';
+      if (stufe === 5) return (['Geld zuerst', zuletzt].filter(Boolean).join(': ') + '.').replace(/\.\.$/, '.');
+      return ((zuletzt || 'Wartet auf dich') + '.').replace(/\.\.$/, '.');
+    };
+    [4, 5, 6].forEach((st) => reihe(meine.filter((a) => stufeVon(a) === st)).forEach((a) => {
+      aus.push({ stufe: st, art: 'aufgabe', titel: a.text, weil: grund(a, st), aufgabe: a, bereich: bereichVonAufgabe(a, projekte) });
+    }));
+    return aus;
+  }
+
+  /* Sammelmeldung für den Kopf der Zentrale: schlimmste Stufe zuerst. „Alles läuft“ darf nur dastehen, wenn
+     wenigstens ein Sender etwas gemeldet hat; sonst heißt es ehrlich „Nichts gemeldet“. */
+  function lageSatz(leiter, lage) {
+    const st = (leiter || []).filter((x) => x.stufe <= 3);
+    const stoer = st.filter((x) => x.art === 'stoerung').length, versand = st.some((x) => x.art === 'versand'), knapp = st.some((x) => x.art === 'knapp');
+    if (stoer) return { stufe: 'fehler', text: stoer === 1 ? '1 Störung' : stoer + ' Störungen' };
+    if (versand) return { stufe: 'achtung', text: 'Versand wartet' };
+    if (knapp) return { stufe: 'achtung', text: 'Bestand knapp' };
+    const meldet = Object.values(lage || {}).some((d) => d && d.ok && d.stufe !== 'still');
+    return meldet ? { stufe: 'ok', text: 'Alles läuft' } : { stufe: 'ruhig', text: 'Nichts gemeldet' };
+  }
+
   function aufgabeTitel(projekt, text) {
     const t = String(text || '').trim();
     return projekt ? '[' + projekt + '] ' + t : t;
@@ -165,7 +639,8 @@
     return {
       nr: issue.number, projekt: m ? m[1] : '', text: m ? m[2] : issue.title,
       fuer: labels.includes('claude') ? 'claude' : labels.includes('daniel') ? 'daniel' : '',
-      labels, link: issue.html_url, erstellt: issue.created_at,
+      labels, link: issue.html_url, erstellt: issue.created_at, geaendert: issue.updated_at || issue.created_at || '',
+      blockiert: labels.includes('blockiert'),
     };
   }
 
@@ -190,7 +665,12 @@
   }
 
   const LOGIK = { STATUS, klartext, projekteLesen, projektZeileSetzen, projektDateiLesen,
-    naechsterSchrittSetzen, kopfSetzen, linkAus, werkzeugeLesen, aufgabeTitel, aufgabeZerlegen, heute, b64kodieren, b64dekodieren };
+    naechsterSchrittSetzen, kopfSetzen, linkAus, werkzeugeLesen, aufgabeTitel, aufgabeZerlegen, heute, b64kodieren, b64dekodieren,
+    tabellenLesen, geraeteLesen, maschinenArt, geraetArt, laufPlanLesen, naechsterLauf, laufStandLesen,
+    zahl, euro, zeitLesen, alterText, tageBis, uhrzeit, tagText, tagLesen, TAG_KURZ,
+    BEREICHE, bereichVonLabel, bereichVonWerkzeugen, bereichVonAufgabe, zuletztLesen, stillSeitTagen, schlafende, logbuchLesen, bewegung,
+    SENDER_NAMEN, lageLesen, lageStufe, lageSammeln, lageDaten, terminZeit, termineAb,
+    versandZahl, knappe, gestoerteLaeufe, jetztLeiter, lageSatz };
   if (typeof module !== 'undefined' && module.exports) module.exports = LOGIK;
   else wurzel.LOGIK = LOGIK;
 })(typeof window !== 'undefined' ? window : globalThis);

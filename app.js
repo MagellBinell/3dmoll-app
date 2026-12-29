@@ -1,17 +1,28 @@
-/* 3DMOLL-App: Aufgaben (Issues), Projekte (PROJEKTE.md, projekte/*.md) und Werkzeuge (WERKZEUGE.md) direkt im Repo 3DMOLL.
-   Kein Server: der Browser spricht mit api.github.com, der Schlüssel bleibt in diesem Gerät. */
+/* 3DMOLL Zentrale: Lage, Aufgaben (Issues), Projekte (PROJEKTE.md, projekte/*.md), Werkzeuge (WERKZEUGE.md),
+   Geräte (GERAETE.md) und der Stand der Sender (Zweig „lage“), alles direkt aus dem Repo 3DMOLL.
+   Kein Server: der Browser spricht nur mit api.github.com, der Schlüssel bleibt in diesem Gerät. */
 'use strict';
 
 const REPO = 'MagellBinell/3DMOLL';
 const API = 'https://api.github.com';
-const SPEICHER = { token: '3dmoll-token', projekte: '3dmoll-projekte', aufgaben: '3dmoll-aufgaben', schritte: '3dmoll-schritte', werkzeuge: '3dmoll-werkzeuge' };
+const LAGE_ZWEIG = 'lage';
+const PRAEFIX = '3dmoll-';
+const SPEICHER = {
+  token: '3dmoll-token', projekte: '3dmoll-projekte', aufgaben: '3dmoll-aufgaben', schritte: '3dmoll-schritte', werkzeuge: '3dmoll-werkzeuge',
+  geraete: '3dmoll-geraete', lage: '3dmoll-lage', logbuch: '3dmoll-logbuch', erledigt: '3dmoll-erledigt', shas: '3dmoll-shas',
+  geladen: '3dmoll-geladen', verschoben: '3dmoll-verschoben',
+};
 const LAEUFE = 'Feste Läufe';
+const PROGRAMME = 'Eigene Web-Apps';
 const L = window.LOGIK;
+const Z = window.ZEICHNER.zeichen;
 
 const zustand = {
-  ansicht: 'aufgaben', fuer: 'daniel', status: 'aktiv', suche: '',
+  ansicht: 'zentrale', bereich: '', von: 'projekte', fuer: 'daniel', status: 'aktiv', suche: '',
   projekte: [], aufgaben: [], schritte: {}, offen: null,
   werkzeuge: { bereiche: [], klaeren: [] }, wsuche: '', wOffen: new Set([LAEUFE]),
+  geraete: { geraete: [], maschinen: [], dienste: [] }, lageRoh: {}, logbuchRoh: [], erledigt: [],
+  shas: {}, geladen: 0, laedt: false, netzFehler: '', verschoben: {}, ersterBlick: true,
 };
 
 /* ---------- kleine Helfer ---------- */
@@ -24,12 +35,14 @@ function el(tag, attr, ...kinder) {
     else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? '' : v);
   });
-  kinder.flat().forEach((k) => { if (k !== null && k !== undefined) e.append(k); });
+  kinder.flat().forEach((k) => { if (k !== null && k !== undefined && k !== false) e.append(k); });
   return e;
 }
 function lesen(k, ersatz) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : ersatz; } catch { return ersatz; } }
 function merken(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* voll oder gesperrt: dann eben ohne Zwischenspeicher */ } }
 function token() { try { return localStorage.getItem(SPEICHER.token) || ''; } catch { return ''; } }
+const leuchte = (art) => el('span', { class: 'leuchte ' + art, 'aria-hidden': 'true' });
+const mehrzahl = (n, eins, viele) => n + ' ' + (n === 1 ? eins : viele);
 
 let meldungUhr = 0;
 /* Kurze Meldung unten; mit aktion ({ text, tun }) bekommt sie einen Knopf, z. B. „Rückgängig“. */
@@ -48,18 +61,23 @@ function melden(text, fehler, aktion) {
 async function api(pfad, opt = {}) {
   const t = token();
   if (!t) { zeige('einstellungen'); throw new Error('Noch kein Schlüssel eingetragen.'); }
-  const antwort = await fetch(API + pfad, {
-    ...opt,
-    headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
-               Authorization: 'Bearer ' + t, ...(opt.body ? { 'Content-Type': 'application/json' } : {}) },
-  });
-  if (antwort.status === 401) throw new Error('GitHub kennt den Schlüssel nicht (abgelaufen?). Unter ⚙ neu eintragen.');
-  if (antwort.status === 403) throw new Error('Keine Berechtigung. Braucht der Schlüssel „Contents“ und „Issues“ mit Read and write?');
-  if (antwort.status === 409) throw new Error('Die Datei wurde inzwischen geändert. Neu laden (⟳) und noch einmal speichern.');
-  if (!antwort.ok) throw new Error('GitHub antwortet mit ' + antwort.status + '.');
+  let antwort;
+  try {
+    antwort = await fetch(API + pfad, {
+      ...opt,
+      headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
+                 Authorization: 'Bearer ' + t, ...(opt.body ? { 'Content-Type': 'application/json' } : {}) },
+    });
+  } catch { throw new Error('Keine Verbindung zu GitHub.'); }
+  const fehler = (text) => Object.assign(new Error(text), { status: antwort.status });
+  if (antwort.status === 401) throw fehler('GitHub kennt den Schlüssel nicht (abgelaufen?). Unter Einstellungen neu eintragen.');
+  if (antwort.status === 403) throw fehler('Keine Berechtigung. Braucht der Schlüssel „Contents“ und „Issues“ mit Read and write?');
+  if (antwort.status === 409) throw fehler('Die Datei wurde inzwischen geändert. Neu laden und noch einmal speichern.');
+  if (!antwort.ok) throw fehler('GitHub antwortet mit ' + antwort.status + '.');
   return antwort.status === 204 ? null : antwort.json();
 }
 
+/* Schreibweg: eine Datei mit ihrem aktuellen Stand holen und zurückschreiben (Contents-API). */
 async function dateiHolen(pfad) {
   const d = await api('/repos/' + REPO + '/contents/' + encodeURI(pfad) + '?ref=main', { cache: 'no-store' });
   return { text: L.b64dekodieren(d.content), sha: d.sha };
@@ -70,43 +88,99 @@ async function dateiSchreiben(pfad, text, sha, nachricht) {
   });
 }
 
+/* Leseweg: ein Abruf nennt alle Dateien eines Zweigs mit ihrer Prüfsumme, geholt wird nur, was sich geändert hat. */
+async function baumHolen(zweig) {
+  const b = await api('/repos/' + REPO + '/git/trees/' + zweig + '?recursive=1', { cache: 'no-store' });
+  const aus = {};
+  (b.tree || []).forEach((e) => { if (e.type === 'blob') aus[e.path] = e.sha; });
+  return aus;
+}
+async function blobText(sha) {
+  return L.b64dekodieren((await api('/repos/' + REPO + '/git/blobs/' + sha)).content);
+}
+
 async function aufgabenLaden() {
   const liste = await api('/repos/' + REPO + '/issues?state=open&per_page=100', { cache: 'no-store' });
   zustand.aufgaben = liste.filter((i) => !i.pull_request).map(L.aufgabeZerlegen);
   merken(SPEICHER.aufgaben, zustand.aufgaben);
 }
 
-async function projekteLaden() {
-  const { text } = await dateiHolen('PROJEKTE.md');
-  zustand.projekte = L.projekteLesen(text);
-  merken(SPEICHER.projekte, zustand.projekte);
-  // Nächste Schritte im Hintergrund nachladen, je Datei eine Anfrage, höchstens 6 gleichzeitig.
-  const warte = [...zustand.projekte];
+/* Was in den letzten 7 Tagen geschlossen wurde: zeigt, was ohne Daniel fertig geworden ist. */
+async function erledigtLaden() {
+  const seit = new Date(Date.now() - 7 * 86400000);
+  const liste = await api('/repos/' + REPO + '/issues?state=closed&per_page=50&sort=updated&direction=desc&since=' + encodeURIComponent(seit.toISOString()), { cache: 'no-store' });
+  zustand.erledigt = liste.filter((i) => !i.pull_request && i.closed_at && new Date(i.closed_at) >= seit && i.state_reason !== 'not_planned')
+    .map((i) => ({ ...L.aufgabeZerlegen(i), zu: i.closed_at }))
+    .sort((a, b) => String(b.zu).localeCompare(String(a.zu)));
+  merken(SPEICHER.erledigt, zustand.erledigt);
+}
+
+/* PROJEKTE.md, WERKZEUGE.md, GERAETE.md und die Projektdateien: nur holen, was neu ist. */
+async function wissenLaden() {
+  const baum = await baumHolen('main');
+  if (!baum['PROJEKTE.md']) throw new Error('PROJEKTE.md fehlt im Repo.');
+  const neu = (pfad) => Boolean(baum[pfad]) && zustand.shas[pfad] !== baum[pfad];
+  const holen = async (pfad, uebernehmen) => { uebernehmen(await blobText(baum[pfad])); zustand.shas[pfad] = baum[pfad]; };
+  await Promise.all([
+    (neu('PROJEKTE.md') || !zustand.projekte.length) && holen('PROJEKTE.md', (t) => { zustand.projekte = L.projekteLesen(t); merken(SPEICHER.projekte, zustand.projekte); zeichneProjekte(); }),
+    (neu('WERKZEUGE.md') || !zustand.werkzeuge.bereiche.length) && baum['WERKZEUGE.md'] && holen('WERKZEUGE.md', (t) => { zustand.werkzeuge = L.werkzeugeLesen(t); merken(SPEICHER.werkzeuge, zustand.werkzeuge); zeichneWerkzeuge(); }),
+    (neu('GERAETE.md') || !zustand.geraete.maschinen.length) && baum['GERAETE.md'] && holen('GERAETE.md', (t) => { zustand.geraete = L.geraeteLesen(t); merken(SPEICHER.geraete, zustand.geraete); }),
+  ]);
+  // Nächste Schritte: je geänderter Projektdatei eine Anfrage, höchstens 6 gleichzeitig.
+  const warte = zustand.projekte.filter((p) => baum[p.datei] && (zustand.shas[p.datei] !== baum[p.datei] || !(p.projekt in zustand.schritte)));
   const arbeiter = Array.from({ length: 6 }, async () => {
     while (warte.length) {
       const p = warte.shift();
       try {
-        const d = L.projektDateiLesen((await dateiHolen(p.datei)).text);
+        const d = L.projektDateiLesen(await blobText(baum[p.datei]));
         zustand.schritte[p.projekt] = d.naechster.join(' · ');
+        zustand.shas[p.datei] = baum[p.datei];
       } catch { /* einzelne Datei fehlt: Karte bleibt ohne Schritt */ }
     }
   });
   await Promise.all(arbeiter);
   merken(SPEICHER.schritte, zustand.schritte);
+  merken(SPEICHER.shas, zustand.shas);
 }
 
-async function werkzeugeLaden() {
-  const { text } = await dateiHolen('WERKZEUGE.md');
-  zustand.werkzeuge = L.werkzeugeLesen(text);
-  merken(SPEICHER.werkzeuge, zustand.werkzeuge);
+/* Zweig „lage“: je Sender eine Datei. Gibt es den Zweig nicht, sendet eben noch niemand. */
+async function lageLaden() {
+  let baum;
+  try { baum = await baumHolen(LAGE_ZWEIG); } catch (e) { if (e.status !== 404) throw e; baum = {}; }
+  const roh = {};
+  await Promise.all(Object.entries(baum).map(async ([pfad, sha]) => {
+    if (!/^[a-z]+\.json$/.test(pfad) || !L.SENDER_NAMEN.includes(pfad.slice(0, -5))) return;
+    const alt = zustand.lageRoh[pfad];
+    roh[pfad] = alt && alt.sha === sha ? alt : { sha, text: await blobText(sha) };
+  }));
+  zustand.lageRoh = roh;
+  merken(SPEICHER.lage, roh);
 }
+function lage() {
+  return L.lageSammeln(Object.entries(zustand.lageRoh).map(([pfad, d]) => L.lageLesen(d.text, pfad)), new Date());
+}
+
+/* Logbuch: die letzten 100 Änderungen im Repo. Gespeichert wird nur die erste Zeile je Eintrag. */
+async function logbuchLaden() {
+  const c = await api('/repos/' + REPO + '/commits?sha=main&per_page=100', { cache: 'no-store' });
+  zustand.logbuchRoh = c.filter((x) => x && x.commit).map((x) => ({ commit: {
+    message: String(x.commit.message || '').split('\n')[0].slice(0, 200),
+    committer: { date: x.commit.committer && x.commit.committer.date }, author: { name: x.commit.author && x.commit.author.name },
+  } }));
+  merken(SPEICHER.logbuch, zustand.logbuchRoh);
+}
+function logbuch() { return L.logbuchLesen(zustand.logbuchRoh, zustand.projekte); }
 
 async function allesLaden() {
-  try {
-    await Promise.all([aufgabenLaden().then(zeichneAufgaben), projekteLaden().then(zeichneProjekte),
-                       werkzeugeLaden().then(zeichneWerkzeuge)]);
-    zeichneAlles();
-  } catch (e) { melden(e.message, true); }
+  if (zustand.laedt) return;
+  zustand.laedt = true; zustand.netzFehler = '';
+  zeichneZentrale();
+  const teile = [aufgabenLaden, wissenLaden, lageLaden, logbuchLaden, erledigtLaden].map((f) => f().then(zeichneAlles));
+  const fehler = (await Promise.allSettled(teile)).filter((r) => r.status === 'rejected').map((r) => r.reason);
+  zustand.laedt = false;
+  if (fehler.length) { zustand.netzFehler = fehler[0].message; melden(fehler[0].message, true); }
+  if (fehler.length < teile.length) { zustand.geladen = Date.now(); merken(SPEICHER.geladen, zustand.geladen); }
+  zeichneAlles();
 }
 
 async function aufgabeAnlegen(projekt, text, fuer) {
@@ -124,16 +198,18 @@ async function aufgabeAnlegen(projekt, text, fuer) {
   } catch (e) { melden(e.message, true); return false; }
 }
 
+/* Abhaken schließt das Issue. li und box sind die Zeile, in der getippt wurde (fehlen beim Knopf „Erledigt“). */
 async function aufgabeAbhaken(a, li, box) {
-  box.disabled = true;
+  if (box) box.disabled = true;
   try {
     await api('/repos/' + REPO + '/issues/' + a.nr, { method: 'PATCH', body: JSON.stringify({ state: 'closed', state_reason: 'completed' }) });
-    li.classList.add('erledigt');
+    if (li) li.classList.add('erledigt');
     zustand.aufgaben = zustand.aufgaben.filter((x) => x.nr !== a.nr);
     merken(SPEICHER.aufgaben, zustand.aufgaben);
     melden('Erledigt: #' + a.nr, false, { text: 'Rückgängig', tun: () => aufgabeWiederOeffnen(a) });
-    setTimeout(zeichneAlles, 900);
-  } catch (e) { box.checked = false; box.disabled = false; melden(e.message, true); }
+    setTimeout(zeichneAlles, li ? 900 : 0);
+    return true;
+  } catch (e) { if (box) { box.checked = false; box.disabled = false; } melden(e.message, true); return false; }
 }
 
 /* Versehentlich abgehakt: wieder öffnen. */
@@ -143,7 +219,7 @@ async function aufgabeWiederOeffnen(a) {
     if (!zustand.aufgaben.some((x) => x.nr === a.nr)) zustand.aufgaben.unshift(a);
     merken(SPEICHER.aufgaben, zustand.aufgaben);
     zeichneAlles();
-    if (zustand.ansicht === 'projekt' && zustand.offen) oeffneProjekt(zustand.offen.projekt);
+    if (zustand.ansicht === 'projekt' && zustand.offen) oeffneProjekt(zustand.offen.projekt, zustand.von, true);
     melden('#' + a.nr + ' ist wieder offen.');
   } catch (e) { melden(e.message, true); }
 }
@@ -165,26 +241,47 @@ async function projektSpeichern(p, { status, naechster }) {
     if (naechster !== undefined) zustand.schritte[p.projekt] = L.projektDateiLesen(neuDatei).naechster.join(' · ');
     merken(SPEICHER.projekte, zustand.projekte); merken(SPEICHER.schritte, zustand.schritte);
     melden('Gespeichert.');
-    zeichneProjekte(); zeigeProjektKopf(p);
+    zeichneProjekte(); zeichneZentrale(); zeigeProjektKopf(p);
   } catch (e) { melden(e.message, true); }
   knopf.disabled = false;
 }
 
-/* ---------- Zeichnen ---------- */
+/* ---------- Zeichnen: Aufgaben ---------- */
 
 function aufgabeZeile(a) {
   const box = el('input', { type: 'checkbox', 'aria-label': 'Erledigt' });
   const li = el('li', {}, box, el('div', { class: 'text' },
     el('a', { href: a.link, target: '_blank', rel: 'noopener' }, a.text),
-    el('div', { class: 'unter' }, ['#' + a.nr, a.projekt, a.fuer === 'claude' ? 'Claude' : a.fuer === 'daniel' ? 'du' : ''].filter(Boolean).join(' · '))));
+    el('div', { class: 'unter' }, ['#' + a.nr, a.projekt, a.fuer === 'claude' ? 'Claude' : a.fuer === 'daniel' ? 'du' : '', a.blockiert ? 'blockiert' : ''].filter(Boolean).join(' · '))));
   box.addEventListener('change', () => aufgabeAbhaken(a, li, box));
   return li;
 }
 
 function zeichneAufgaben() {
-  const liste = zustand.aufgaben.filter((a) => !zustand.fuer || a.fuer === zustand.fuer);
+  // „Für mich“ steht in derselben Reihenfolge wie auf der Zentrale (Leiter), ohne etwas wegzulassen.
+  const liste = zustand.fuer === 'daniel'
+    ? [...L.jetztLeiter({ aufgaben: zustand.aufgaben, projekte: zustand.projekte, lage: {}, jetzt: new Date() }).map((x) => x.aufgabe),
+       ...zustand.aufgaben.filter((a) => a.fuer === 'daniel' && a.blockiert)]
+    : zustand.aufgaben.filter((a) => !zustand.fuer || a.fuer === zustand.fuer);
   $('aufgaben-liste').replaceChildren(...liste.map(aufgabeZeile));
   $('aufgaben-leer').hidden = liste.length > 0;
+  const fertig = zustand.erledigt || [];
+  $('erledigt').hidden = fertig.length === 0;
+  $('erledigt-zahl').textContent = String(fertig.length);
+  $('erledigt-liste').replaceChildren(...fertig.map((a) => {
+    const d = L.zeitLesen(a.zu);
+    return el('li', {}, a.text + ' (' + ['#' + a.nr, a.projekt, d ? L.tagText(d) : ''].filter(Boolean).join(', ') + ')');
+  }));
+}
+
+/* ---------- Zeichnen: Projekte ---------- */
+
+function projektKarte(p, von) {
+  const offen = zustand.aufgaben.filter((a) => a.projekt === p.projekt).length;
+  return el('li', { class: 'karte', tabindex: '0', onclick: () => oeffneProjekt(p.projekt, von), onkeydown: (e) => { if (e.key === 'Enter') oeffneProjekt(p.projekt, von); } },
+    el('div', { class: 'oben' }, el('span', { class: 'name' }, p.projekt), el('span', { class: 'chip ' + p.status }, p.status)),
+    el('div', { class: 'unter' }, [p.bereich, 'zuletzt ' + p.zuletzt, offen ? offen + ' offen' : ''].filter(Boolean).join(' · ')),
+    zustand.schritte[p.projekt] ? el('div', { class: 'schritt' }, L.klartext(zustand.schritte[p.projekt])) : null);
 }
 
 function zeichneProjekte() {
@@ -193,13 +290,7 @@ function zeichneProjekte() {
     .filter((p) => !zustand.status || p.status === zustand.status)
     .filter((p) => !q || [p.projekt, p.bereich, zustand.schritte[p.projekt] || ''].join(' ').toLowerCase().includes(q))
     .sort((a, b) => String(b.zuletzt).localeCompare(String(a.zuletzt)));
-  $('projekt-liste').replaceChildren(...liste.map((p) => {
-    const offen = zustand.aufgaben.filter((a) => a.projekt === p.projekt).length;
-    return el('li', { class: 'karte', tabindex: '0', onclick: () => oeffneProjekt(p.projekt), onkeydown: (e) => { if (e.key === 'Enter') oeffneProjekt(p.projekt); } },
-      el('div', { class: 'oben' }, el('span', { class: 'name' }, p.projekt), el('span', { class: 'chip ' + p.status }, p.status)),
-      el('div', { class: 'unter' }, [p.bereich, 'zuletzt ' + p.zuletzt, offen ? offen + ' offen' : ''].filter(Boolean).join(' · ')),
-      zustand.schritte[p.projekt] ? el('div', { class: 'schritt' }, L.klartext(zustand.schritte[p.projekt])) : null);
-  }));
+  $('projekt-liste').replaceChildren(...liste.map((p) => projektKarte(p, 'projekte')));
   const sel = $('n-projekt'), alt = sel.value;
   sel.replaceChildren(el('option', { value: '' }, '– ohne Projekt –'),
     ...[...zustand.projekte].sort((a, b) => a.projekt.localeCompare(b.projekt)).map((p) => el('option', { value: p.projekt }, p.projekt)));
@@ -212,11 +303,14 @@ function zeigeProjektKopf(p) {
   $('p-status').value = p.status;
 }
 
-async function oeffneProjekt(name) {
+async function oeffneProjekt(name, von, ohneVerlauf) {
   const p = zustand.projekte.find((x) => x.projekt === name);
   if (!p) return;
   zustand.offen = p;
-  zeige('projekt');
+  zustand.von = von || 'projekte';
+  const b = L.BEREICHE.find((x) => x.id === zustand.bereich);
+  $('zurueck').textContent = zustand.von === 'bereich' ? '‹ ' + (b ? b.name : 'Zentrale') : zustand.von === 'zentrale' ? '‹ Zentrale' : '‹ Projekte';
+  zeige('projekt', ohneVerlauf);
   zeigeProjektKopf(p);
   $('p-link').href = 'https://github.com/' + REPO + '/blob/main/' + p.datei;
   $('p-ziel').textContent = ''; $('p-naechster').value = zustand.schritte[p.projekt] ? zustand.schritte[p.projekt].split(' · ').join('\n') : '';
@@ -224,6 +318,9 @@ async function oeffneProjekt(name) {
   const offen = zustand.aufgaben.filter((a) => a.projekt === p.projekt);
   $('p-aufgaben').replaceChildren(...offen.map(aufgabeZeile));
   $('p-aufgaben-leer').hidden = offen.length > 0;
+  const eintraege = logbuch().filter((e) => e.projekt === p.projekt).slice(0, 8);
+  $('p-logbuch-kasten').hidden = eintraege.length === 0;
+  $('p-logbuch').replaceChildren(...eintraege.map((e) => el('li', {}, L.tagText(e.zeit) + ' ' + L.uhrzeit(e.zeit) + ': ' + e.text)));
   try {
     const d = L.projektDateiLesen((await dateiHolen(p.datei)).text);
     if (zustand.offen !== p) return;
@@ -234,14 +331,17 @@ async function oeffneProjekt(name) {
   } catch (e) { melden(e.message, true); }
 }
 
-/* Status aus WERKZEUGE.md auf die Farben der Chips abbilden. */
+/* ---------- Zeichnen: Werkzeuge ---------- */
+
+/* Status aus WERKZEUGE.md auf die Formen der Chips abbilden. */
 function chipKlasse(status) {
   const s = String(status || '');
   if (s.startsWith('läuft') || s === 'installiert') return 'aktiv';
-  if (s === 'fast' || s === 'idee') return 'idee';
+  if (s === 'fast' || s === 'idee' || s.startsWith('im aufbau')) return 'idee';
   if (s === 'unklar') return 'unklar';
   return 'ruht';
 }
+const leuchteVonStatus = (status) => ({ aktiv: 'ok', idee: 'achtung', unklar: 'fehler', ruht: 'ruht' })[chipKlasse(status)];
 
 function werkzeugZeile(e) {
   const kopf = el('summary', {},
@@ -276,21 +376,458 @@ function zeichneWerkzeuge() {
   $('klaeren-zahl').textContent = String(k.length);
   $('klaeren').hidden = k.length === 0;
 }
+const werkzeugeVon = (titel) => ((zustand.werkzeuge.bereiche || []).find((b) => b.titel === titel) || { eintraege: [] }).eintraege;
 
-function zeichneAlles() { zeichneAufgaben(); zeichneProjekte(); zeichneWerkzeuge(); }
+/* ---------- Bausteine der Zentrale ---------- */
 
-function zeige(name) {
+function standText(zeit, jetzt) {
+  if (!zeit) return '';
+  return L.tageBis(zeit, jetzt) === 0 ? L.uhrzeit(zeit) : L.tagText(zeit, jetzt) + ' ' + L.uhrzeit(zeit);
+}
+/* Zeitpunkt aus der Lage: „heute 16:45“, „morgen“, „Do 31.12. 15:30“. */
+function wannText(s, jetzt) {
+  if (!s) return '';
+  const nurTag = /^\d{4}-\d{2}-\d{2}$/.test(s);
+  const d = nurTag ? L.tagLesen(s) : L.zeitLesen(s);
+  if (!d) return '';
+  return nurTag ? L.tagText(d, jetzt) : L.tagText(d, jetzt) + ' ' + L.uhrzeit(d);
+}
+const euroRund = (n) => (n === null || n === undefined ? '–' : L.zahl(Math.round(n)) + ' €');
+const oderStrich = (n) => (n === null || n === undefined ? '–' : L.zahl(n));
+
+/* Auf der Zentrale ist der Kopf ein Knopf in den Bereich; im Bereich selbst (voll) nur noch eine Zeile mit dem Stand. */
+function kachel(k, ...inhalt) {
+  const stand = k.stand ? el('span', { class: 'kachel-stand' + (k.stufe === 'alt' ? ' alt' : '') }, k.stand) : null;
+  const kopf = k.voll
+    ? el('div', { class: 'kachel-kopf ruhig' }, el('span', { class: 'kachel-titel' }, k.vollTitel || k.titel), stand)
+    : el('button', { class: 'kachel-kopf', onclick: k.ziel, 'aria-label': k.titel + ' öffnen' }, Z(k.zeichen), el('span', { class: 'kachel-titel' }, k.titel), stand, Z('weiter', 'weiter'));
+  return el('section', { class: 'kachel', 'data-kachel': k.id, 'data-stufe': k.stufe || '' }, kopf, el('div', { class: 'kachel-inhalt' }, ...inhalt));
+}
+function reihe(r) {
+  const tag = r.href ? 'a' : r.tun ? 'button' : 'div';
+  return el(tag, { class: 'reihe' + (r.lang ? ' lang' : '') + (r.tun ? ' tippbar' : ''), href: r.href, target: r.href ? '_blank' : null, rel: r.href ? 'noopener' : null, onclick: r.tun },
+    r.zeichen ? Z(r.zeichen) : null, r.leuchte ? leuchte(r.leuchte) : null,
+    el('div', { class: 'haupt' }, el('div', { class: 'titel' }, r.titel), r.unter ? el('div', { class: 'unter' }, r.unter) : null,
+      r.zusatz ? el('div', { class: 'zusatz' }, r.zusatz) : null, r.fortschritt !== null && r.fortschritt !== undefined ? el('div', { class: 'fortschritt' }, el('i', { style: 'width:' + r.fortschritt + '%' })) : null),
+    r.rechts ? el('div', { class: 'rechts' }, r.rechts) : null);
+}
+const satz = (text) => el('p', { class: 'satz' }, leuchte('unbekannt'), el('span', {}, text));
+function kennzahl(etikett, wert, neben) {
+  return el('div', { class: 'kennzahl' }, el('div', { class: 'etikett' }, etikett), el('div', { class: 'wert' }, wert), neben ? el('div', { class: 'neben' }, neben) : null);
+}
+/* Wie alt ein Sender ist, als Text für den Kachelkopf: frisch die Uhrzeit, sonst das Alter. */
+function senderStand(d, jetzt) {
+  if (!d || !d.ok) return { text: '', stufe: 'still' };
+  return { text: d.stufe === 'frisch' ? 'Stand ' + standText(d.stand, jetzt) : 'Stand ' + L.alterText(d.stand, jetzt), stufe: d.stufe };
+}
+
+/* ---------- Verkauf ---------- */
+
+function kachelVerkauf(lg, jetzt, voll) {
+  const etsy = L.lageDaten(lg, 'etsy'), shop = L.lageDaten(lg, 'shop'), versand = L.lageDaten(lg, 'versand');
+  const teile = [];
+  if (etsy) {
+    const bis = L.tagLesen(etsy.woche_bis), v = etsy.vorwoche;
+    teile.push(el('p', { class: 'ueberzeile' }, 'Etsy, Woche' + (bis ? ' bis ' + bis.getDate() + '.' + (bis.getMonth() + 1) + '.' : '')), el('div', { class: 'kennzahlen' },
+      kennzahl('Umsatz', euroRund(etsy.umsatz_eur), v && v.umsatz_eur !== null ? 'Vorwoche ' + euroRund(v.umsatz_eur) : ''),
+      kennzahl('Bestellungen', oderStrich(etsy.bestellungen), v && v.bestellungen !== null ? 'Vorwoche ' + L.zahl(v.bestellungen) : ''),
+      kennzahl('Besuche', oderStrich(etsy.besuche), etsy.konversion_proz !== null ? L.zahl(etsy.konversion_proz, 1) + ' % kaufen' : '')));
+  }
+  if (shop) {
+    const t30 = shop.tage30, t7 = shop.tage7;
+    teile.push(reihe({ zeichen: 'verkauf', titel: 'Shopify, 30 Tage',
+      unter: '7 Tage: ' + euroRund(t7.umsatz_eur) + (t7.sitzungen !== null ? ', ' + mehrzahl(t7.sitzungen, 'Besuch', 'Besuche') : ''),
+      rechts: euroRund(t30.umsatz_eur) + (t30.bestellungen !== null ? ' · ' + mehrzahl(t30.bestellungen, 'Bestellung', 'Bestellungen') : '') }));
+  }
+  const n = L.versandZahl(lg);
+  if (n !== null) {
+    teile.push(reihe({ zeichen: 'paket', leuchte: n ? 'achtung' : null, titel: 'Versand', unter: versand ? 'Etsy und Shopify' : 'nur Shopify, Etsy meldet noch nicht', rechts: n ? n + ' offen' : 'nichts offen' }));
+    if (voll && shop) shop.offen.forEach((o) => teile.push(reihe({ lang: true, titel: o.posten.map((q) => (q.menge && q.menge > 1 ? q.menge + ' × ' : '') + q.artikel).join(', ') || 'Bestellung ' + o.nr,
+      unter: [o.nr, o.land, wannText(o.datum, jetzt)].filter(Boolean).join(' · '), rechts: o.betrag_eur !== null ? L.euro(o.betrag_eur) : '' })));
+    if (voll && versand) versand.posten.forEach((o) => teile.push(reihe({ lang: true, titel: (o.menge && o.menge > 1 ? o.menge + ' × ' : '') + o.artikel, unter: [o.kanal, wannText(o.seit, jetzt)].filter(Boolean).join(' · ') })));
+  }
+  L.knappe(lg).forEach((b) => teile.push(reihe({ leuchte: 'achtung', titel: b.artikel, unter: 'Bestand knapp', rechts: 'noch ' + b.stueck })));
+  if (voll && shop && shop.bestand.length) {
+    teile.push(el('h3', {}, 'Bestand'), ...[...shop.bestand].sort((a, b) => (a.stueck === null ? 1e9 : a.stueck) - (b.stueck === null ? 1e9 : b.stueck))
+      .map((b) => reihe({ titel: b.artikel, rechts: b.stueck === null ? '–' : String(b.stueck) })));
+  }
+  if (!etsy && !shop && !versand) teile.push(satz('Noch kein Sender für Verkaufszahlen. Der Lage-Lauf schreibt sie zweimal am Tag.'));
+  else if (!etsy) teile.push(satz('Etsy-Wochenzahlen kommen montags mit dem Marketing-Lauf.'));
+  const st = senderStand(lg.shop || lg.etsy, jetzt);
+  return kachel({ id: 'verkauf', titel: 'Verkauf', vollTitel: 'Zahlen', voll, zeichen: 'verkauf', stand: st.text, stufe: st.stufe, ziel: () => oeffneBereich('verkauf') }, ...teile);
+}
+
+/* ---------- Werkstatt ---------- */
+
+const ZUSTAND_LEUCHTE = { 'läuft': 'ok', druckt: 'ok', 'fräst': 'ok', fertig: 'info', frei: 'ruht', bereit: 'ruht', aus: 'ruht', pause: 'achtung', 'störung': 'fehler', fehler: 'fehler' };
+function maschinenReihen(lg, voll) {
+  const live = L.lageDaten(lg, 'maschinen');
+  return zustand.geraete.maschinen.map((m) => {
+    const s = live ? live.maschinen.find((x) => x.name.toLowerCase() === m.name.toLowerCase()) : null;
+    const schritt = m.projekt && zustand.schritte[m.projekt] ? L.klartext(zustand.schritte[m.projekt]) : '';
+    if (s) {
+      const rest = s.rest_min !== null ? (s.rest_min >= 60 ? Math.floor(s.rest_min / 60) + ' h ' : '') + (s.rest_min % 60) + ' min' : '';
+      return reihe({ zeichen: m.art, titel: m.name, unter: [s.auftrag, rest ? 'noch ' + rest : ''].filter(Boolean).join(' · ') || (voll ? m.daten : ''), fortschritt: s.fortschritt_proz,
+        leuchte: ZUSTAND_LEUCHTE[s.zustand] || 'unbekannt', rechts: s.zustand + (s.fortschritt_proz !== null ? ' ' + Math.round(s.fortschritt_proz) + ' %' : ''), lang: voll });
+    }
+    return reihe({ zeichen: m.art, titel: m.name, lang: voll, tun: m.projekt ? () => oeffneProjekt(m.projekt, zustand.ansicht === 'bereich' ? 'bereich' : 'zentrale') : null,
+      unter: voll ? m.daten : (schritt ? 'Als Nächstes: ' + schritt : 'kein Live-Signal'), zusatz: voll && schritt ? 'Als Nächstes: ' + schritt : '' });
+  });
+}
+function kachelWerkstatt(lg, jetzt, voll) {
+  const live = lg.maschinen && lg.maschinen.ok && lg.maschinen.stufe !== 'still' ? lg.maschinen : null;
+  const reihen = maschinenReihen(lg, voll);
+  const st = live ? senderStand(live, jetzt) : { text: '', stufe: '' };
+  return kachel({ id: 'werkstatt', titel: 'Werkstatt', vollTitel: 'Maschinen', voll, zeichen: 'werkstatt', stand: st.text, stufe: st.stufe, ziel: () => oeffneBereich('werkstatt') },
+    ...reihen, reihen.length ? null : satz('Noch keine Maschinen geladen.'),
+    live ? null : satz('Fräse, Drucker und Laser melden sich noch nicht selbst. Stand kommt aus den Projekten.'));
+}
+
+/* ---------- Läuft von selbst ---------- */
+
+/* Feste Läufe aus WERKZEUGE.md, verbunden mit dem Ist aus der Lage (Sender „laeufe“) über den Namen. */
+function laeufeListe(lg, jetzt) {
+  const ist = L.lageDaten(lg, 'laeufe');
+  const norm = (s) => String(s || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9äöüß]+/g, ' ').trim();
+  return werkzeugeVon(LAEUFE).map((e) => {
+    const plan = L.laufPlanLesen(e.nutzung), laut = L.laufStandLesen(e.stand);
+    const i = ist ? ist.laeufe.find((x) => norm(x.name) === norm(e.name)) : null;
+    const laeuft = String(e.status).startsWith('läuft');
+    const naechster = i && i.naechster ? L.zeitLesen(i.naechster) : (laeuft ? L.naechsterLauf(plan, jetzt) : null);
+    const zuletzt = i && i.zuletzt ? L.zeitLesen(i.zuletzt) : null;
+    let stufe = 'ruht', wort = e.status || '–';
+    if (i && i.aktiv && i.ende === 'fehler') { stufe = 'fehler'; wort = 'fehlgeschlagen'; }
+    else if (i && !i.aktiv) { stufe = 'ruht'; wort = 'angehalten'; }
+    else if (laeuft) { stufe = 'ok'; wort = plan.art === 'dauernd' ? 'läuft dauernd' : 'läuft'; }
+    else if (e.status === 'fast') { stufe = 'achtung'; wort = 'Einrichtung fehlt'; }
+    const zuletztText = zuletzt ? 'zuletzt ' + standText(zuletzt, jetzt) + (i.ende === 'ok' ? ' gelaufen' : '')
+      : laut.zuletzt ? 'laut Liste zuletzt ' + L.tagText(L.tagLesen(laut.zuletzt), jetzt) : '';
+    const takt = plan.art === 'intervall' ? 'alle ' + (plan.minuten % 60 ? plan.minuten + ' min' : plan.minuten / 60 + ' h') : plan.art === 'dauernd' ? 'dauernd' : '';
+    return { name: e.name, ort: (i && i.ort) || plan.ort, stufe, wort, naechster, zuletztText, takt, ist: Boolean(i), eintrag: e };
+  });
+}
+function laufReihe(l, jetzt) {
+  return reihe({ leuchte: l.stufe, titel: l.name, unter: [l.ort, l.zuletztText || l.takt].filter(Boolean).join(' · '), lang: false,
+    rechts: l.stufe === 'fehler' || l.stufe === 'achtung' || !l.naechster ? l.wort : standText(l.naechster, jetzt) });
+}
+function kachelLaeufe(lg, jetzt, voll) {
+  const alle = laeufeListe(lg, jetzt);
+  const zuerst = alle.filter((l) => l.stufe === 'fehler');
+  const kommend = alle.filter((l) => l.stufe === 'ok' && l.naechster).sort((a, b) => a.naechster - b.naechster);
+  const rest = alle.filter((l) => !zuerst.includes(l) && !kommend.includes(l));
+  const zeigen = voll ? [...zuerst, ...kommend, ...rest] : [...zuerst, ...kommend].slice(0, 3);
+  const st = senderStand(lg.laeufe, jetzt);
+  const an = alle.filter((l) => l.stufe === 'ok').length;
+  return kachel({ id: 'automatik', titel: 'Läuft von selbst', vollTitel: 'Läufe', voll, zeichen: 'automatik', stand: st.text || (alle.length ? an + ' von ' + alle.length : ''), stufe: st.stufe === 'still' ? '' : st.stufe, ziel: () => oeffneBereich('automatik') },
+    ...zeigen.map((l) => laufReihe(l, jetzt)),
+    alle.length ? null : satz('Noch keine Läufe geladen.'),
+    !voll && alle.length > zeigen.length ? el('p', { class: 'satz' }, el('span', {}, an + ' von ' + alle.length + ' Läufen laufen.' + (lg.laeufe && lg.laeufe.ok ? '' : ' Wann sie zuletzt liefen, meldet der Lage-Lauf.'))) : null);
+}
+
+/* ---------- Familie ---------- */
+
+function terminReihen(lg, jetzt, tage) {
+  const t = L.lageDaten(lg, 'termine');
+  if (!t) return null;
+  return L.termineAb(t.termine, jetzt, tage).map((x) => {
+    const laeuftSchon = x.ganztags && L.tageBis(x.zeit, jetzt) < 0;
+    return reihe({ zeichen: x.ganztags ? 'kalender' : 'uhr', titel: x.titel,
+      unter: x.ganztags && x.ende && L.tageBis(x.ende, jetzt) > 0 ? 'bis ' + L.tagText(x.ende, jetzt) : '',
+      rechts: laeuftSchon ? 'läuft' : x.ganztags ? L.tagText(x.zeit, jetzt) : L.tagText(x.zeit, jetzt) + ' ' + L.uhrzeit(x.zeit) });
+  });
+}
+function kachelFamilie(lg, jetzt, voll) {
+  const reihen = terminReihen(lg, jetzt, voll ? 7 : 3);
+  const st = senderStand(lg.termine, jetzt);
+  return kachel({ id: 'familie', titel: 'Familie', vollTitel: 'Termine', voll, zeichen: 'familie', stand: st.text, stufe: st.stufe, ziel: () => oeffneBereich('familie') },
+    ...(reihen || []).slice(0, voll ? 20 : 4),
+    reihen === null ? satz('Noch kein Sender für Termine. Der Lage-Lauf holt sie aus dem Kalender.') : reihen.length ? null : satz('Keine Termine in den nächsten Tagen.'));
+}
+
+/* ---------- Logbuch ---------- */
+
+function logbuchReihe(e, jetzt) {
+  return reihe({ lang: true, titel: e.text, unter: [e.projekt || e.thema, e.vonApp ? 'aus der App' : ''].filter(Boolean).join(' · '), rechts: standText(e.zeit, jetzt),
+    tun: e.projekt ? () => oeffneProjekt(e.projekt, zustand.ansicht === 'bereich' ? 'bereich' : 'zentrale') : null });
+}
+function kachelLogbuch(jetzt, voll) {
+  const lb = logbuch();
+  const b = L.bewegung(lb, 7, jetzt);
+  const max = Math.max(1, ...b.proTag.map((t) => t.zahl));
+  const balken = el('div', { class: 'balken', role: 'img', 'aria-label': 'Änderungen je Tag in den letzten 7 Tagen: ' + b.proTag.map((t) => t.zahl).join(', ') },
+    ...b.proTag.map((t, i) => el('div', { class: i === b.proTag.length - 1 ? 'heute' : '' }, el('i', { style: 'height:' + Math.round((t.zahl / max) * 100) + '%' }), el('span', {}, L.TAG_KURZ[t.tag.getDay()]))));
+  const oben = b.projekte.slice(0, 3).map((p) => p.projekt + ' ' + p.zahl).join(' · ');
+  return kachel({ id: 'logbuch', titel: 'Logbuch', vollTitel: 'Änderungen im Repo', voll, zeichen: 'logbuch', stand: lb.length ? mehrzahl(b.gesamt, 'Änderung', 'Änderungen') + ' in 7 Tagen' : '', ziel: () => oeffneBereich('logbuch') },
+    lb.length ? balken : null, oben ? el('p', { class: 'satz' }, el('span', {}, 'Am meisten bewegt: ' + oben)) : null,
+    ...lb.slice(0, voll ? 100 : 3).map((e) => logbuchReihe(e, jetzt)),
+    lb.length ? null : satz('Noch keine Änderungen geladen.'));
+}
+
+/* ---------- Zentrale ---------- */
+
+function leiterJetzt(lg, jetzt) {
+  return L.jetztLeiter({ aufgaben: zustand.aufgaben, projekte: zustand.projekte, lage: lg, verschoben: zustand.verschoben, jetzt });
+}
+
+/* Die acht Felder des Meldetableaus: Name, Wert mit kleiner Einheit, Zustand, Ziel beim Antippen. */
+function melderFelder(lg, jetzt, leiter) {
+  const meine = zustand.aufgaben.filter((a) => a.fuer === 'daniel');
+  const offenIn = (id) => meine.filter((a) => L.bereichVonAufgabe(a, zustand.projekte) === id).length;
+  const bereich = (id) => () => oeffneBereich(id);
+  const etsy = L.lageDaten(lg, 'etsy'), shop = L.lageDaten(lg, 'shop');
+  const umsatz = etsy && etsy.umsatz_eur !== null ? etsy.umsatz_eur : shop && shop.tage7.umsatz_eur !== null ? shop.tage7.umsatz_eur : null;
+  const laeufe = laeufeListe(lg, jetzt);
+  const gestoert = laeufe.filter((l) => l.stufe === 'fehler').length;
+  const termine = L.lageDaten(lg, 'termine');
+  const heute = termine ? L.termineAb(termine.termine, jetzt, 0).find((t) => !t.ganztags) : null;
+  const geraete = L.lageDaten(lg, 'geraete');
+  const aus = geraete ? geraete.geraete.filter((g) => !g.online).length : 0;
+  const maschinen = L.lageDaten(lg, 'maschinen');
+  const stoerM = maschinen ? maschinen.maschinen.some((m) => ZUSTAND_LEUCHTE[m.zustand] === 'fehler') : false;
+  const an = maschinen ? maschinen.maschinen.filter((m) => ZUSTAND_LEUCHTE[m.zustand] === 'ok').length : 0;
+  return [
+    { id: 'verkauf', name: 'Verkauf', wert: umsatz === null ? String(offenIn('verkauf')) : L.zahl(Math.round(umsatz)), einheit: umsatz === null ? 'offen' : '€',
+      stufe: leiter.some((x) => x.art === 'versand' || x.art === 'knapp') ? 'achtung' : '', ziel: bereich('verkauf'),
+      sagt: umsatz === null ? offenIn('verkauf') + ' Aufgaben offen' : 'Umsatz der Woche ' + euroRund(umsatz) },
+    { id: 'aufgaben', name: 'Aufgaben', zeichen: 'aufgaben', wert: String(meine.length), einheit: '', stufe: '', ziel: () => zeige('aufgaben'), sagt: meine.length + ' warten auf dich' },
+    { id: 'werkstatt', name: 'Werkstatt', wert: String(an || offenIn('werkstatt')), einheit: an ? 'an' : 'offen', stufe: stoerM ? 'fehler' : an ? 'ok' : '', ziel: bereich('werkstatt'),
+      sagt: an ? an + ' Maschinen laufen' : offenIn('werkstatt') + ' Aufgaben offen' },
+    { id: 'automatik', name: 'Läufe', wert: laeufe.length ? laeufe.filter((l) => l.stufe === 'ok').length + '/' + laeufe.length : '–', einheit: '', stufe: gestoert ? 'fehler' : '', ziel: bereich('automatik'),
+      sagt: gestoert ? gestoert + ' fehlgeschlagen' : 'laufen' },
+    { id: 'projekte', name: 'Projekte', zeichen: 'projekte', wert: String(zustand.projekte.filter((p) => p.status === 'aktiv').length), einheit: 'aktiv', stufe: '', ziel: () => zeige('projekte'), sagt: 'aktive Projekte' },
+    { id: 'familie', name: 'Familie', wert: heute ? L.uhrzeit(heute.zeit) : String(offenIn('familie')), einheit: heute ? '' : 'offen', stufe: '', ziel: bereich('familie'),
+      sagt: heute ? 'nächster Termin heute ' + L.uhrzeit(heute.zeit) + ' ' + heute.titel : offenIn('familie') + ' Aufgaben offen' },
+    { id: 'programme', name: 'Programme', wert: String(offenIn('programme')), einheit: 'offen', stufe: '', ziel: bereich('programme'), sagt: offenIn('programme') + ' Aufgaben offen' },
+    { id: 'geraete', name: 'Geräte', wert: String(aus || offenIn('geraete')), einheit: aus ? 'aus' : 'offen', stufe: aus ? 'achtung' : '', ziel: bereich('geraete'),
+      sagt: aus ? aus + ' Geräte nicht erreichbar' : offenIn('geraete') + ' Aufgaben offen' },
+  ];
+}
+
+function zeichneJetzt(leiter) {
+  const k = $('jetzt'), erster = leiter[0];
+  k.hidden = !erster;
+  $('tableau').classList.toggle('oben', !erster);
+  if (!erster) return;
+  k.dataset.art = erster.art;
+  $('jetzt-kopf').textContent = { versand: 'Heute raus', stoerung: 'Störung', knapp: 'Bestand knapp', aufgabe: 'Jetzt dran' }[erster.art];
+  const titel = $('jetzt-titel');
+  titel.replaceChildren(erster.aufgabe ? el('a', { href: erster.aufgabe.link, target: '_blank', rel: 'noopener' }, erster.titel) : erster.titel);
+  $('jetzt-weil').textContent = erster.aufgabe ? ['#' + erster.aufgabe.nr, erster.weil].join(' · ') : erster.weil;
+  const tun = $('jetzt-tun'), spaeter = $('jetzt-spaeter');
+  tun.disabled = false;
+  if (erster.aufgabe) {
+    tun.textContent = 'Erledigt';
+    tun.onclick = async () => { tun.disabled = true; if (!(await aufgabeAbhaken(erster.aufgabe))) tun.disabled = false; };
+    spaeter.hidden = false; spaeter.textContent = 'Nicht jetzt';
+    spaeter.onclick = () => {
+      zustand.verschoben = { [erster.aufgabe.nr]: L.heute() , ...Object.fromEntries(Object.entries(zustand.verschoben).filter(([, tag]) => tag === L.heute())) };
+      merken(SPEICHER.verschoben, zustand.verschoben);
+      melden('Für heute weggelegt.', false, { text: 'Rückgängig', tun: () => { delete zustand.verschoben[erster.aufgabe.nr]; merken(SPEICHER.verschoben, zustand.verschoben); zeichneZentrale(); } });
+      zeichneZentrale();
+    };
+  } else {
+    const stueckwerk = erster.art === 'versand' ? (zustand.werkzeuge.bereiche || []).flatMap((b) => b.eintraege).find((e) => /^stückwerk$/i.test(e.name) && e.link) : null;
+    tun.textContent = stueckwerk ? 'Zum Versand' : 'Ansehen';
+    tun.onclick = () => { if (stueckwerk) window.open(stueckwerk.link, '_blank', 'noopener'); else oeffneBereich(erster.bereich); };
+    spaeter.hidden = !stueckwerk; spaeter.textContent = 'Ansehen';
+    spaeter.onclick = () => oeffneBereich(erster.bereich);
+  }
+}
+
+function zeichneZentrale() {
+  const jetzt = new Date(), lg = lage(), leiter = leiterJetzt(lg, jetzt);
+  const meine = zustand.aufgaben.filter((a) => a.fuer === 'daniel');
+  const verbunden = Boolean(token());
+
+  // Kopf und Sichtfenster
+  $('kopf-tag').textContent = L.TAG_KURZ[jetzt.getDay()] + ' ' + jetzt.getDate() + '.' + (jetzt.getMonth() + 1) + '.';
+  const sammel = verbunden ? L.lageSatz(leiter, lg) : { stufe: 'still', text: 'Noch nicht verbunden' };
+  const sicht = $('sicht');
+  sicht.dataset.stufe = sammel.stufe === 'ruhig' ? 'ok' : sammel.stufe;
+  sicht.classList.toggle('laedt', zustand.laedt);
+  $('lage-leuchte').className = 'leuchte ' + ({ ok: 'ok', ruhig: 'ruht', achtung: 'achtung', fehler: 'fehler', still: 'unbekannt' })[sammel.stufe];
+  $('lage-text').textContent = sammel.text;
+  const geladen = zustand.geladen ? new Date(zustand.geladen) : null;
+  $('lage-stand').textContent = zustand.laedt ? 'lädt …' : geladen ? 'Stand ' + standText(geladen, jetzt) : '';
+  const zeilen = [];
+  leiter.filter((x) => x.art === 'stoerung').forEach((x) => zeilen.push(x.titel + '.'));
+  const n = L.versandZahl(lg);
+  // Alte Zahlen bleiben stehen, sagen aber dazu, von wann sie sind.
+  const quelle = lg.versand && lg.versand.ok && lg.versand.stufe !== 'still' ? lg.versand : lg.shop;
+  const vonWann = quelle && quelle.stufe === 'alt' ? ' (Stand ' + standText(quelle.stand, jetzt) + ')' : '';
+  if (n !== null) zeilen.push(n ? mehrzahl(n, 'Bestellung wartet', 'Bestellungen warten') + ' auf Versand' + vonWann + '.' : 'Kein Versand offen' + vonWann + '.');
+  const termine = L.lageDaten(lg, 'termine');
+  const heute = termine ? L.termineAb(termine.termine, jetzt, 0).filter((t) => !t.ganztags) : [];
+  if (heute.length) zeilen.push('Heute ' + heute.map((t) => L.uhrzeit(t.zeit) + ' ' + t.titel).join(', ') + '.');
+  if (verbunden) zeilen.push(meine.length ? mehrzahl(meine.length, 'Aufgabe wartet', 'Aufgaben warten') + ' auf dich.' : 'Nichts wartet auf dich.');
+  else zeilen.push('Unter Einstellungen einmal den Schlüssel eintragen.');
+  $('lage-zeilen').textContent = zeilen.join(' ');
+
+  const band = $('band');
+  band.hidden = !(zustand.netzFehler && !zustand.laedt);
+  if (!band.hidden) band.replaceChildren(leuchte('achtung'), el('span', {}, zustand.netzFehler + (geladen ? ' Du siehst den Stand von ' + standText(geladen, jetzt) + '.' : '')));
+
+  zeichneJetzt(leiter);
+
+  // Meldetableau
+  const tableau = $('tableau');
+  tableau.replaceChildren(...melderFelder(lg, jetzt, leiter).map((f, i) => el('button', { class: 'melder', 'data-melder': f.id, 'data-stufe': f.stufe, style: '--i:' + i, onclick: f.ziel, 'aria-label': f.name + ': ' + f.sagt },
+    Z(f.zeichen || f.id), el('span', { class: 'melder-wert' }, f.wert, f.einheit ? el('small', {}, ' ' + f.einheit) : null), el('span', { class: 'melder-name' }, f.name))));
+
+  // Wartet auf dich: die nächsten drei nach der Leiter, ohne die Karte „Jetzt“
+  const aufgaben = leiter.filter((x) => x.aufgabe).map((x) => x.aufgabe);
+  const ohneErste = leiter[0] && leiter[0].aufgabe ? aufgaben.slice(1) : aufgaben;
+  $('wartet-liste').replaceChildren(...ohneErste.slice(0, 3).map(aufgabeZeile));
+  $('wartet-zahl').textContent = meine.length ? String(meine.length) : '';
+  $('wartet-leer').hidden = meine.length > 0 || !verbunden;
+  $('wartet-block').hidden = !verbunden;
+  const alle = $('wartet-alle');
+  alle.hidden = meine.length <= ohneErste.slice(0, 3).length;
+  alle.textContent = 'Alle ' + meine.length + ' Aufgaben';
+
+  // Kacheln
+  $('kacheln').replaceChildren(kachelVerkauf(lg, jetzt), kachelWerkstatt(lg, jetzt), kachelLaeufe(lg, jetzt), kachelFamilie(lg, jetzt), kachelLogbuch(jetzt));
+
+  if (zustand.ersterBlick) {
+    zustand.ersterBlick = false;
+    sicht.classList.add('auf'); tableau.classList.add('lampentest');
+    setTimeout(() => { sicht.classList.remove('auf'); tableau.classList.remove('lampentest'); }, 1400);
+  }
+}
+
+/* ---------- Ein Bereich im Detail ---------- */
+
+/* Startfelder eines Bereichs: seine Werkzeuge mit eigener Seite (keine Repo-Links) und die Live-Adressen seiner Projekte. */
+const adresse = (u) => String(u || '').replace(/^https:\/\//, '').replace(/\/+$/, '').toLowerCase();
+function liveLink(live) {
+  const t = String(live || '').trim();
+  return /^([a-z0-9-]+\.)+[a-z]{2,}(\/[\w\-./]*)?$/i.test(t) ? 'https://' + t : '';
+}
+function starter(eintraege, projekte) {
+  const alle = (zustand.werkzeuge.bereiche || []).flatMap((b) => b.eintraege).filter((e) => e.link);
+  const felder = eintraege.filter((e) => e.link && !/^https:\/\/github\.com\//.test(e.link)).map((e) => ({ name: e.name, link: e.link, status: e.status }));
+  (projekte || []).forEach((p) => {
+    const link = liveLink(p.live);
+    if (!link || felder.some((f) => adresse(f.link) === adresse(link))) return;
+    const w = alle.find((e) => adresse(e.link) === adresse(link));
+    felder.push({ name: w ? w.name : p.projekt, link: w ? w.link : link, status: w ? w.status : (p.status === 'aktiv' || p.status === 'fertig' ? 'läuft' : p.status) });
+  });
+  if (!felder.length) return null;
+  return el('div', { class: 'starter' }, ...felder.map((e) => {
+    const name = e.name.replace(/\s*\(.*\)\s*$/, '') || e.name;
+    return el('a', { class: 'start', href: e.link, target: '_blank', rel: 'noopener', 'aria-label': name + ' öffnen, Status ' + (e.status || 'unbekannt') },
+      el('span', { class: 'oben' }, leuchte(leuchteVonStatus(e.status)), Z('extern')), el('span', { class: 'name' }, name));
+  }));
+}
+
+const SENDER_NAME = { shop: 'Shopify', etsy: 'Etsy', versand: 'Versand', laeufe: 'Läufe', termine: 'Termine', programme: 'Programme', maschinen: 'Maschinen', geraete: 'Geräte' };
+function senderReihen(lg, jetzt) {
+  return Object.values(lg).sort((a, b) => a.name.localeCompare(b.name)).map((d) => reihe({ lang: true,
+    leuchte: !d.ok ? 'fehler' : d.fehler ? 'achtung' : d.stufe === 'frisch' ? 'ok' : d.stufe === 'alt' ? 'ruht' : 'unbekannt',
+    titel: SENDER_NAME[d.name] || d.name, unter: !d.ok ? 'Datei unlesbar: ' + d.grund : [d.schreiber, d.fehler ? 'Quelle nicht lesbar: ' + d.fehler : ''].filter(Boolean).join(' · '),
+    rechts: !d.ok ? 'kein Signal' : d.stufe === 'still' ? 'kein Signal seit ' + L.alterText(d.stand, jetzt).replace(/^vor /, '') : L.alterText(d.stand, jetzt) }));
+}
+
+function zeichneBereich() {
+  const id = zustand.bereich;
+  if (!id) return;
+  const jetzt = new Date(), lg = lage();
+  const b = L.BEREICHE.find((x) => x.id === id) || { id: 'logbuch', name: 'Logbuch', zeichen: 'logbuch', labels: [] };
+  $('bereich-titel').replaceChildren(Z(b.zeichen), b.name);
+  const teile = [];
+  const ueber = (text, zahl) => el('h3', {}, el('span', {}, text), zahl !== undefined ? el('span', { class: 'zahl' }, String(zahl)) : null);
+
+  if (id === 'verkauf') teile.push(kachelVerkauf(lg, jetzt, true));
+  if (id === 'werkstatt') teile.push(kachelWerkstatt(lg, jetzt, true));
+  if (id === 'familie') teile.push(kachelFamilie(lg, jetzt, true));
+  if (id === 'logbuch') teile.push(kachelLogbuch(jetzt, true));
+  if (id === 'automatik') {
+    teile.push(kachelLaeufe(lg, jetzt, true));
+    const sender = senderReihen(lg, jetzt);
+    teile.push(ueber('Sender', sender.length), sender.length ? el('div', { class: 'kachel' }, el('div', { class: 'kachel-inhalt' }, ...sender))
+      : satz('Noch kein Sender. Sobald ein Lauf seinen Stand ins Repo schreibt, erscheint er hier.'));
+  }
+  if (id === 'geraete') {
+    const live = L.lageDaten(lg, 'geraete');
+    const zeile = (g) => {
+      const s = live ? live.geraete.find((x) => x.name.toLowerCase() === g.name.toLowerCase()) : null;
+      return reihe({ zeichen: g.art, lang: true, titel: g.name + (g.zusatz ? ' (' + g.zusatz + ')' : ''), unter: g.rolle,
+        leuchte: s ? (s.online ? 'ok' : 'achtung') : null, rechts: s ? (s.online ? 'erreichbar' : 'aus' + (s.zuletzt ? ' seit ' + wannText(s.zuletzt, jetzt) : '')) : '',
+        tun: g.projekt ? () => oeffneProjekt(g.projekt, 'bereich') : null });
+    };
+    const arbeit = zustand.geraete.geraete.filter((g) => !g.eigen), eigen = zustand.geraete.geraete.filter((g) => g.eigen);
+    if (arbeit.length) teile.push(el('div', { class: 'kachel' }, el('div', { class: 'kachel-inhalt' }, ...arbeit.map(zeile))));
+    if (eigen.length) teile.push(ueber('Läuft eigenständig', eigen.length), el('div', { class: 'kachel' }, el('div', { class: 'kachel-inhalt' }, ...eigen.map(zeile))));
+    if (!arbeit.length && !eigen.length) teile.push(satz('Noch keine Geräte geladen.'));
+    if (!live) teile.push(satz('Ob ein Gerät gerade erreichbar ist, meldet noch niemand. Die Liste kommt aus GERAETE.md.'));
+  }
+
+  const werkzeuge = (zustand.werkzeuge.bereiche || []).filter((w) => L.bereichVonWerkzeugen(w.titel) === id).flatMap((w) => w.eintraege);
+  const projekte = zustand.projekte.filter((p) => L.bereichVonLabel(p.bereich) === id).sort((x, y) => String(y.zuletzt).localeCompare(String(x.zuletzt)));
+  if (id === 'programme' || id === 'verkauf' || id === 'familie') {
+    const s = starter(werkzeuge, projekte);
+    if (s) teile.push(ueber(id === 'programme' ? 'Öffnen' : 'Schnell hin'), s);
+  }
+
+  if (b.labels.length) {
+    const hier = zustand.aufgaben.filter((a) => L.bereichVonAufgabe(a, zustand.projekte) === id);
+    const meine = hier.filter((a) => a.fuer === 'daniel'), claude = hier.filter((a) => a.fuer === 'claude');
+    if (meine.length) teile.push(ueber('Wartet auf dich', meine.length), el('ul', { class: 'liste' }, ...meine.map(aufgabeZeile)));
+    if (claude.length) teile.push(ueber('Bei Claude', claude.length), el('ul', { class: 'liste' }, ...claude.map(aufgabeZeile)));
+    const aktiv = projekte.filter((p) => p.status === 'aktiv');
+    if (aktiv.length) teile.push(ueber('Aktive Projekte', aktiv.length), el('ul', { class: 'karten' }, ...aktiv.map((p) => projektKarte(p, 'bereich'))));
+    const rest = projekte.length - aktiv.length;
+    if (rest) teile.push(el('p', { class: 'hinweis' }, mehrzahl(rest, 'weiteres Projekt ruht, ist Idee oder fertig', 'weitere Projekte ruhen, sind Idee oder fertig') + ' (Reiter Projekte).'));
+  }
+
+  if (werkzeuge.length) teile.push(ueber(id === 'automatik' ? 'Alle Läufe im Einzelnen' : 'Werkzeuge', werkzeuge.length), el('div', { class: 'bereich' }, el('ul', { class: 'werkzeuge' }, ...werkzeuge.map(werkzeugZeile))));
+  $('bereich-inhalt').replaceChildren(...teile.filter(Boolean));
+}
+
+function oeffneBereich(id, ohneVerlauf) {
+  zustand.bereich = id;
+  zeichneBereich();
+  zeige('bereich', ohneVerlauf);
+}
+
+function zeichneSender() {
+  const reihen = senderReihen(lage(), new Date());
+  $('e-sender').replaceChildren(...reihen);
+  $('e-sender-leer').hidden = reihen.length > 0;
+}
+
+function zeichneAlles() {
+  zeichneAufgaben(); zeichneProjekte(); zeichneWerkzeuge(); zeichneZentrale(); zeichneSender();
+  if (zustand.ansicht === 'bereich') zeichneBereich();
+}
+
+/* ---------- Ansichten und Verlauf ---------- */
+
+function zeige(name, ohneVerlauf) {
   zustand.ansicht = name;
   document.querySelectorAll('.ansicht').forEach((s) => { s.hidden = s.id !== 'ansicht-' + name; });
-  const reiter = name === 'projekt' ? 'projekte' : name;
+  const reiter = name === 'projekt' ? (zustand.von === 'projekte' ? 'projekte' : 'zentrale') : name === 'bereich' ? 'zentrale' : name;
   document.querySelectorAll('.leiste button').forEach((b) => {
     if (b.dataset.ansicht === reiter) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   window.scrollTo(0, 0);
+  // Die Zurück-Geste des Handys soll in der App bleiben: jede Ansicht ist ein Schritt im Verlauf.
+  if (!ohneVerlauf) {
+    const schritt = { ansicht: name, bereich: zustand.bereich, projekt: zustand.offen ? zustand.offen.projekt : '', von: zustand.von };
+    try { history.pushState(schritt, ''); } catch { /* ohne Verlauf geht es auch */ }
+  }
 }
+window.addEventListener('popstate', (e) => {
+  const s = e.state;
+  if (!s || !s.ansicht) { zeige('zentrale', true); return; }
+  if (s.ansicht === 'bereich' && s.bereich) oeffneBereich(s.bereich, true);
+  else if (s.ansicht === 'projekt' && s.projekt) { zustand.bereich = s.bereich || ''; oeffneProjekt(s.projekt, s.von, true); }
+  else zeige(s.ansicht, true);
+});
 
 /* ---------- Verdrahtung ---------- */
 
+document.querySelectorAll('[data-zeichen]').forEach((s) => s.replaceWith(Z(s.dataset.zeichen)));
 document.querySelectorAll('.leiste button').forEach((b) => b.addEventListener('click', () => zeige(b.dataset.ansicht)));
 document.querySelectorAll('#ansicht-aufgaben .segmente button').forEach((b) => b.addEventListener('click', () => {
   zustand.fuer = b.dataset.fuer;
@@ -304,8 +841,10 @@ document.querySelectorAll('#ansicht-projekte .segmente button').forEach((b) => b
 }));
 $('projekt-suche').addEventListener('input', (e) => { zustand.suche = e.target.value; zeichneProjekte(); });
 $('werkzeug-suche').addEventListener('input', (e) => { zustand.wsuche = e.target.value; zeichneWerkzeuge(); });
-$('zurueck').addEventListener('click', () => zeige('projekte'));
-$('neu-laden').addEventListener('click', () => { melden('Lade …'); allesLaden(); });
+$('zurueck').addEventListener('click', () => { if (zustand.von === 'bereich' && zustand.bereich) oeffneBereich(zustand.bereich); else zeige(zustand.von === 'zentrale' ? 'zentrale' : 'projekte'); });
+$('bereich-zurueck').addEventListener('click', () => zeige('zentrale'));
+$('wartet-alle').addEventListener('click', () => zeige('aufgaben'));
+$('neu-laden').addEventListener('click', () => { if (!token()) { zeige('einstellungen'); return; } melden('Lade …'); allesLaden(); });
 $('zu-einstellungen').addEventListener('click', () => zeige('einstellungen'));
 
 $('p-speichern').addEventListener('click', () => {
@@ -317,10 +856,10 @@ $('p-status').addEventListener('change', () => {
   projektSpeichern(p, { status: $('p-status').value });
 });
 $('p-an-claude').addEventListener('click', async () => {
-  if (await aufgabeAnlegen(zustand.offen.projekt, $('p-auftrag').value, 'claude')) { $('p-auftrag').value = ''; oeffneProjekt(zustand.offen.projekt); }
+  if (await aufgabeAnlegen(zustand.offen.projekt, $('p-auftrag').value, 'claude')) { $('p-auftrag').value = ''; oeffneProjekt(zustand.offen.projekt, zustand.von, true); }
 });
 $('p-fuer-mich').addEventListener('click', async () => {
-  if (await aufgabeAnlegen(zustand.offen.projekt, $('p-auftrag').value, 'daniel')) { $('p-auftrag').value = ''; oeffneProjekt(zustand.offen.projekt); }
+  if (await aufgabeAnlegen(zustand.offen.projekt, $('p-auftrag').value, 'daniel')) { $('p-auftrag').value = ''; oeffneProjekt(zustand.offen.projekt, zustand.von, true); }
 });
 $('n-an-claude').addEventListener('click', async () => {
   if (await aufgabeAnlegen($('n-projekt').value, $('n-text').value, 'claude')) { $('n-text').value = ''; zeige('aufgaben'); }
@@ -338,12 +877,15 @@ $('e-speichern').addEventListener('click', async () => {
     const r = await api('/repos/' + REPO);
     if (!r.permissions || !r.permissions.push) throw new Error('Der Schlüssel darf nur lesen. „Contents: Read and write“ fehlt.');
     $('e-stand').textContent = 'Verbunden mit ' + r.full_name + '.';
-    melden('Verbunden.'); zeige('aufgaben'); allesLaden();
+    melden('Verbunden.'); zeige('zentrale'); allesLaden();
   } catch (e) { $('e-stand').textContent = e.message; melden(e.message, true); }
 });
 $('e-loeschen').addEventListener('click', () => {
-  try { Object.values(SPEICHER).forEach((k) => localStorage.removeItem(k)); } catch { /* nichts zu tun */ }
-  zustand.projekte = []; zustand.aufgaben = []; zustand.schritte = {}; zustand.werkzeuge = { bereiche: [], klaeren: [] };
+  try {
+    Object.keys(localStorage).filter((k) => k.startsWith(PRAEFIX)).forEach((k) => localStorage.removeItem(k));
+  } catch { /* nichts zu tun */ }
+  Object.assign(zustand, { projekte: [], aufgaben: [], schritte: {}, werkzeuge: { bereiche: [], klaeren: [] }, geraete: { geraete: [], maschinen: [], dienste: [] },
+    lageRoh: {}, logbuchRoh: [], erledigt: [], shas: {}, geladen: 0, netzFehler: '', verschoben: {} });
   zeichneAlles(); $('e-stand').textContent = 'Schlüssel und Zwischenspeicher entfernt.';
 });
 
@@ -353,8 +895,22 @@ zustand.projekte = lesen(SPEICHER.projekte, []);
 zustand.aufgaben = lesen(SPEICHER.aufgaben, []);
 zustand.schritte = lesen(SPEICHER.schritte, {});
 zustand.werkzeuge = lesen(SPEICHER.werkzeuge, { bereiche: [], klaeren: [] });
+zustand.geraete = lesen(SPEICHER.geraete, { geraete: [], maschinen: [], dienste: [] });
+zustand.lageRoh = lesen(SPEICHER.lage, {});
+zustand.logbuchRoh = lesen(SPEICHER.logbuch, []);
+zustand.erledigt = lesen(SPEICHER.erledigt, []);
+zustand.shas = lesen(SPEICHER.shas, {});
+zustand.geladen = lesen(SPEICHER.geladen, 0);
+zustand.verschoben = lesen(SPEICHER.verschoben, {});
+try { history.replaceState({ ansicht: 'zentrale' }, ''); } catch { /* ohne Verlauf geht es auch */ }
 zeichneAlles();
-if (token()) allesLaden(); else zeige('einstellungen');
+if (token()) allesLaden(); else zeige('einstellungen', true);
+
+// Kommt die App nach einer Pause wieder nach vorn, den Stand nachziehen.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && token() && Date.now() - zustand.geladen > 5 * 60000) allesLaden();
+});
+
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
   // Übernimmt eine neue Fassung die Seite, einmal neu laden, damit nicht alte und neue Dateien gemischt laufen.

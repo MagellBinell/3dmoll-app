@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "sender": "etsy",
+  "schreiber": "Montagslauf",
+  "stand": "2026-11-09T19:50:00+01:00",
+  "geprueft": "2026-11-09T19:50:00+01:00",
+  "gueltig_min": 11520,
+  "fehler": "",
+  "daten": {
+    "woche_bis": "2026-11-09", "besuche": 300, "bestellungen": 5, "umsatz_eur": 412.3, "konversion_proz": 1.7, "ads_besuche": 40, "artikel_aktiv": 6,
+    "vorwoche": { "besuche": 280, "bestellungen": 4, "umsatz_eur": 350, "konversion_proz": 1.4 }
+  }
+}

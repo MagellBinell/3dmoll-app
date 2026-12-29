@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "sender": "shop",
+  "schreiber": "Lage-Lauf",
+  "stand": "2026-11-10T06:41:00+01:00",
+  "geprueft": "2026-11-10T06:41:00+01:00",
+  "gueltig_min": 780,
+  "fehler": "",
+  "daten": {
+    "offen": [
+      { "nr": "#T1001", "datum": "2026-11-09", "land": "DE", "betrag_eur": 49.5, "posten": [{ "artikel": "Testbrett Eiche", "menge": 2 }] }
+    ],
+    "heute": { "umsatz_eur": 0, "bestellungen": 0 },
+    "tage7": { "umsatz_eur": 120.5, "bestellungen": 3, "sitzungen": 41 },
+    "tage30": { "umsatz_eur": 480, "bestellungen": 9 },
+    "artikel_aktiv": 5,
+    "bestand": [
+      { "artikel": "Testbrett Eiche", "stueck": 2 },
+      { "artikel": "Testhaken", "stueck": 14 }
+    ]
+  }
+}

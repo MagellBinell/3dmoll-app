@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "sender": "laeufe",
+  "schreiber": "Lage-Lauf",
+  "stand": "2026-11-10T06:41:00+01:00",
+  "geprueft": "2026-11-10T06:41:00+01:00",
+  "gueltig_min": 780,
+  "fehler": "",
+  "daten": {
+    "laeufe": [
+      { "name": "Montagslauf", "ort": "Cloud", "aktiv": true, "zuletzt": "2026-11-09T19:00:10+01:00", "ende": "ok", "naechster": "2026-11-16T19:00:00+01:00" }
+    ]
+  }
+}
