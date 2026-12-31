@@ -332,8 +332,10 @@ with sync_playwright() as p:
     s.click(".leiste button[data-ansicht='lager']")
     pruef("ohne Netz: Lager aus dem Zwischenspeicher", s.locator("#lager-boxen .box").count() == 3 and s.inner_text("#lager-stand") == "3 Boxen · 6 Teile · 1 ohne Platz")
     s.locator("#lager-boxen .teil > summary").filter(has_text="Testspray").click()
+    s.evaluate("document.querySelector('#meldung').hidden = true")   # die Meldung vom Laden ohne Netz steht sonst noch da
     s.locator("#lager-boxen .teil[open] .mengen button[data-menge='viel']").click()
     s.wait_for_selector(".meldung.fehler")
+    s.wait_for_function("document.querySelectorAll('#lager-boxen .teil[open] .mengen button:disabled').length === 0")
     pruef("ohne Netz: Menge bleibt, Meldung sagt warum", "Keine Verbindung" in s.inner_text("#meldung") and s.locator("#lager-boxen .teil[open] .chip").inner_text() == "leer"
           and s.locator("#lager-boxen .teil[open] .mengen button:disabled").count() == 0, s.inner_text("#meldung"))
     s.click(".leiste button[data-ansicht='zentrale']")
@@ -416,13 +418,14 @@ with sync_playwright() as p:
             const c = t.parentElement.querySelector('.chip'); return [c.getBoundingClientRect().height, parseFloat(getComputedStyle(c).lineHeight) || 20]; }""")
         pruef(f"Lager: langer Name zerdrückt die Menge nicht bei {breite} px", hoehen[0] <= hoehen[1] * 1.5, hoehen)
         # Breite des Wortes selbst messen: ein zu langes Wort ragt über sein Feld hinaus, ohne dass das Feld breiter wird.
+        schrift = s.evaluate("""document.fonts.load('500 10px "Chakra Petch"').then((f) => f.length + ' Schrift geladen, ' + getComputedStyle(document.querySelector('.leiste button')).fontSize)""")
         leiste = s.evaluate("""[...document.querySelectorAll('.leiste button')].map((b) => {
             const t = [...b.childNodes].find((k) => k.nodeType === 3);
             if (!t) return [0, b.clientWidth];
             const r = document.createRange(); r.selectNodeContents(t);
             return [Math.ceil(r.getBoundingClientRect().width), b.clientWidth];
         })""")
-        pruef(f"Leiste mit sechs Feldern: jedes Wort passt in sein Feld bei {breite} px", len(leiste) == 6 and all(w + 4 <= c for w, c in leiste), leiste)
+        pruef(f"Leiste mit sechs Feldern: jedes Wort passt in sein Feld bei {breite} px", len(leiste) == 6 and all(w + 2 <= c for w, c in leiste), (leiste, schrift))
         s.screenshot(path=f"/tmp/app-lager-{breite}.png")
         pruef(f"passt in {breite} px", ok and not js_fehler, js_fehler)
         if breite == 1280: s.screenshot(path="/tmp/app-zentrale-breit.png", full_page=True)

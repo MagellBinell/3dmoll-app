@@ -322,6 +322,7 @@ details.klapp > summary { cursor: pointer; color: var(--text-2); font-size: 14px
 .leiste button.plus[aria-current="page"] { color: var(--akzent-fg); box-shadow: 0 0 0 3px var(--raum), 0 0 0 5px var(--akzent); }
 /* Sechs Felder: auf schmalen Handys die Wörter etwas kleiner, damit „Werkzeuge“ ganz in sein Feld passt. */
 @media (max-width: 420px) { .leiste button { font-size: 10.5px; } .leiste button.plus { margin: 0 3px; } }
+@media (max-width: 380px) { .leiste button { font-size: 10px; letter-spacing: -.02em; } .leiste button.plus { margin: 0 2px; } }
 
 /* ---------- Meldung ---------- */
 .meldung { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom)); max-width: 92vw; z-index: 7;
