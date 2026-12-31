@@ -10,12 +10,13 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from nachbau import Nachbau, seite_ausliefern
+from nachbau import Nachbau, seite_ausliefern, sha
 
 HIER = Path(__file__).resolve().parent.parent
 FIX = HIER / "tests" / "fixtures"
 JETZT = "2026-11-10T09:00:00+01:00"
 OBEN = ("PROJEKTE.md", "WERKZEUGE.md", "GERAETE.md")
+LAGER = (FIX / "lager" / "bestand.md").read_text(encoding="utf-8")
 
 
 def daten():
@@ -23,6 +24,7 @@ def daten():
     for f in FIX.glob("*.md"):
         if f.name not in dateien:
             dateien["projekte/" + f.name] = f.read_text(encoding="utf-8")
+    dateien["lager/bestand.md"] = LAGER
     lage = {f.name: f.read_text(encoding="utf-8") for f in (FIX / "lage").glob("*.json")}
     issues = [
         {"number": 5, "title": "[3dmoll] Mem-Connector trennen", "labels": [{"name": "daniel"}], "html_url": "https://x/5", "created_at": "2026-11-01T10:00:00Z", "updated_at": "2026-11-02T10:00:00Z"},
@@ -107,6 +109,7 @@ with sync_playwright() as p:
     pruef("Kachel Logbuch: ohne Merges", "Board getestet" in k("logbuch") and "Regeln ergänzt" in k("logbuch") and "Merge" not in k("logbuch")
           and "4 Änderungen in 7 Tagen" in k("logbuch"), k("logbuch"))
     pruef("Kachel Werkstatt: Maschinen aus GERAETE.md", all(t in k("werkstatt") for t in ["Portalfräse", "Testdrucker P1", "Laser A5"]), k("werkstatt"))
+    pruef("Kachel Werkstatt: Zeile Lager mit Zahlen", "Lager 3 Boxen · 6 Teile 2 knapp" in k("werkstatt"), k("werkstatt"))
     pruef("Zentrale passt in 390 px", passt_in_die_breite(s))
     s.screenshot(path="/tmp/app-zentrale.png", full_page=True)
 
@@ -232,6 +235,60 @@ with sync_playwright() as p:
     pruef("Leiste markiert Werkzeuge", s.get_attribute(".leiste button[data-ansicht='werkzeuge']", "aria-current") == "page")
     pruef("Werkzeuge passen in 390 px", passt_in_die_breite(s))
     s.screenshot(path="/tmp/app-werkzeuge.png", full_page=True)
+
+    # ------------------------------------------------------------ Lager
+    eins = lambda t: " ".join(t.split())
+    s.click(".leiste button[data-ansicht='lager']")
+    s.wait_for_selector("#lager-boxen .box")
+    koepfe = [eins(t) for t in s.locator("#lager-boxen .box > summary").all_inner_texts()]
+    pruef("Lager: Boxen der Reihe nach, mit Platz und Zahl", koepfe == ["B001 R1-2 3", "B002 Platz offen 2", "B010 S1-1 1"], koepfe)
+    pruef("Lager: Überblick in einer Zeile", s.inner_text("#lager-stand") == "3 Boxen · 6 Teile · 1 ohne Platz", s.inner_text("#lager-stand"))
+    pruef("Lager: kleines Lager steht offen", s.locator("#lager-boxen .box[open]").count() == 3 and s.locator("#lager-boxen .teil[open]").count() == 0)
+    chips = s.locator("#lager-boxen .teil .chip").all_inner_texts()
+    pruef("Lager: Menge als Wort oder Stückzahl", chips == ["2 Stück", "viel", "1 Stück", "wenig", "leer", "3 Stück"], chips)
+    hoch = s.locator("#lager-boxen .teil > summary").evaluate_all("l => l.map(x => Math.round(x.getBoundingClientRect().height))")
+    pruef("Lager: alle Zeilen gleich hoch, auch die leere", len(set(hoch)) == 1, hoch)
+    pruef("Lager: wenig oder leer steht oben", s.is_visible("#lager-knapp") and s.inner_text("#lager-knapp-zahl") == "2")
+    s.click("#lager-knapp > summary")
+    pruef("Lager: Nachkaufliste nennt Box und Menge", s.locator("#lager-knapp-liste li").all_inner_texts() == ["Testwinkel (B002): wenig", "Testspray (B002): leer"], s.locator("#lager-knapp-liste li").all_inner_texts())
+    s.fill("#lager-suche", "c20")
+    pruef("Lager: Suche „c20“ findet „C 20“", s.locator("#lager-boxen .teil").count() == 1 and "Testschalter" in s.inner_text("#lager-boxen")
+          and s.inner_text("#lager-stand") == "1 Treffer in 1 Box" and not s.is_visible("#lager-knapp"), s.inner_text("#lager-stand"))
+    s.fill("#lager-suche", "gibtsnicht")
+    pruef("Lager: Suche ohne Treffer", s.is_visible("#lager-leer") and s.inner_text("#lager-leer") == "Nichts gefunden.")
+    s.fill("#lager-suche", "")
+    s.locator("#lager-boxen .teil > summary").filter(has_text="Testzange").click()
+    zange = eins(s.locator("#lager-boxen .teil[open]").inner_text())
+    pruef("Lager: Antippen zeigt Platz, Zone und was unsicher ist", all(t in zange for t in ["Wo: B001 · R1-2 · Werkzeug", "Nicht sicher erkannt: Marke nicht lesbar", "Zuletzt gesehen: 1.11.2026"]), zange)
+    s.locator("#lager-boxen .teil > summary").filter(has_text="Testzange").click()
+    s.locator("#lager-boxen .teil > summary").filter(has_text="Testspray").click()
+    spray = s.locator("#lager-boxen .teil[open]")
+    pruef("Lager: Platz offen wird gesagt, Stufe ist markiert", "Wo: B002 · Platz offen · Verbrauch" in eins(spray.inner_text())
+          and spray.locator(".mengen button[aria-pressed='true']").all_inner_texts() == ["leer"], eins(spray.inner_text()))
+    s.screenshot(path="/tmp/app-lager.png", full_page=True)
+    ab = len(n.anfragen)
+    spray.locator(".mengen button[data-menge='viel']").click()
+    s.wait_for_selector(".meldung-knopf")
+    neu = n.dateien["lager/bestand.md"].splitlines()
+    anders = [i for i, z in enumerate(LAGER.splitlines()) if z != neu[i]]
+    pruef("Lager: Menge antippen schreibt genau eine Zeile", len(neu) == len(LAGER.splitlines()) and len(anders) == 1
+          and neu[anders[0]] == "| B002 | – | Verbrauch | Testspray | 400 ml | viel | – | 2026-11-03 | – |", [neu[i] for i in anders])
+    pruef("Lager: Eintrag fürs Logbuch", n.geschrieben.get("lager/bestand.md") == "lager: Testspray in B002, Menge jetzt viel (App)", n.geschrieben)
+    pruef("Lager: Anzeige zieht nach, das Teil bleibt offen", s.locator("#lager-boxen .teil[open] .chip").inner_text() == "viel" and s.inner_text("#lager-knapp-zahl") == "1"
+          and s.locator("#lager-boxen .teil[open] .mengen button[aria-pressed='true']").all_inner_texts() == ["viel"])
+    pruef("Lager: nur diese Datei geholt und geschrieben", [(m, p.split("?")[0]) for m, p in n.anfragen[ab:]] == [("GET", "/repos/MagellBinell/3DMOLL/contents/lager/bestand.md"), ("PUT", "/repos/MagellBinell/3DMOLL/contents/lager/bestand.md")], n.anfragen[ab:])
+    s.click(".meldung-knopf"); s.wait_for_function("document.querySelector('#lager-boxen .teil[open] .chip').textContent === 'leer'")
+    pruef("Lager: Rückgängig stellt die Datei wieder her", n.dateien["lager/bestand.md"] == LAGER and s.inner_text("#lager-knapp-zahl") == "2")
+    ab = len(n.anfragen)
+    s.click("#neu-laden"); s.wait_for_function("document.querySelector('#lage-stand').textContent.startsWith('Stand')"); s.wait_for_timeout(200)
+    pruef("Lager: Laden nach dem Schreiben holt die Liste nicht noch einmal", n.zahl("/git/blobs/" + sha(LAGER), ab) == 0 and n.zahl("contents/lager", ab) == 0, n.anfragen[ab:])
+    pruef("Leiste markiert Lager", s.get_attribute(".leiste button[data-ansicht='lager']", "aria-current") == "page")
+    pruef("Lager passt in 390 px", passt_in_die_breite(s))
+    s.click(".leiste button[data-ansicht='zentrale']")
+    s.locator("#kacheln .kachel[data-kachel='werkstatt'] .reihe.tippbar").filter(has_text="Lager").click()
+    pruef("Zeile Lager in der Werkstatt führt in den Reiter", s.is_visible("#ansicht-lager"))
+    s.go_back()
+    pruef("Zurück-Geste aus dem Lager führt zur Zentrale", s.is_visible("#ansicht-zentrale"))
     pruef("keine Skriptfehler (mit Sendern)", not js_fehler, js_fehler)
     pruef("nur api.github.com gefragt", all(p.startswith("/repos/MagellBinell/3DMOLL") for _, p in n.anfragen) and not fremde, fremde)
     s.context.close()
@@ -272,6 +329,16 @@ with sync_playwright() as p:
     s.reload(); s.wait_for_selector("#band:not([hidden])")
     pruef("ohne Netz: Zentrale aus dem Zwischenspeicher", "Mem-Connector" in s.inner_text("#jetzt-titel") and s.locator("#tableau .melder").count() == 8)
     pruef("ohne Netz: Hinweisband nennt den Stand", "Keine Verbindung" in s.inner_text("#band") and "Stand von 09:00" in s.inner_text("#band"), s.inner_text("#band"))
+    s.click(".leiste button[data-ansicht='lager']")
+    pruef("ohne Netz: Lager aus dem Zwischenspeicher", s.locator("#lager-boxen .box").count() == 3 and s.inner_text("#lager-stand") == "3 Boxen · 6 Teile · 1 ohne Platz")
+    s.locator("#lager-boxen .teil > summary").filter(has_text="Testspray").click()
+    s.evaluate("document.querySelector('#meldung').hidden = true")   # die Meldung vom Laden ohne Netz steht sonst noch da
+    s.locator("#lager-boxen .teil[open] .mengen button[data-menge='viel']").click()
+    s.wait_for_selector(".meldung.fehler")
+    s.wait_for_function("document.querySelectorAll('#lager-boxen .teil[open] .mengen button:disabled').length === 0")
+    pruef("ohne Netz: Menge bleibt, Meldung sagt warum", "Keine Verbindung" in s.inner_text("#meldung") and s.locator("#lager-boxen .teil[open] .chip").inner_text() == "leer"
+          and s.locator("#lager-boxen .teil[open] .mengen button:disabled").count() == 0, s.inner_text("#meldung"))
+    s.click(".leiste button[data-ansicht='zentrale']")
     n.aus = False
 
     # Schlüssel entfernen räumt alles weg
@@ -303,6 +370,9 @@ with sync_playwright() as p:
     ]
     dateien["WERKZEUGE.md"] += "\n## Haus\n\n| Werkzeug | Wofür | So nutzt du es | Status | Stand |\n| --- | --- | --- | --- | --- |\n| [" + boese + "](javascript:window.boese=1) | " + boese + " | – | läuft | – |\n"
     commits.insert(0, {"commit": {"message": "zaehlanlage: " + boese, "committer": {"date": "2026-11-10T07:50:00Z"}, "author": {"name": "x"}}})
+    lang = "Donaudampfschifffahrtsgesellschaftskapitaensmuetze" * 3
+    dateien["lager/bestand.md"] += f"| {boese} | {boese} | {boese} | {boese} | {lang} | {boese} | {boese} | 2026-11-01 | ? [{boese}](javascript:window.boese=1) |\n"
+    dateien["lager/boese.md"] = "| Box | Was | Menge |\n| --- | --- | --- |\n| B777 | " + lang + " | " + lang + " |\n"
     lage["shop.json"] = lage["shop.json"].replace("Testbrett Eiche", boese).replace('"umsatz_eur": 480', '"umsatz_eur": 123456789.5')
     n = Nachbau(dateien, issues, None, commits, geschlossene)
     s, js_fehler = seite(b, n, adr, 360)
@@ -321,6 +391,12 @@ with sync_playwright() as p:
         s.click(f"#tableau .melder[data-melder='{feld}']"); s.wait_for_timeout(100)
         pruef(f"feindliche Daten: Bereich {feld} passt in 360 px", passt_in_die_breite(s), s.evaluate("document.documentElement.scrollWidth"))
         s.click("#bereich-zurueck")
+    s.click(".leiste button[data-ansicht='lager']"); s.wait_for_selector("#lager-boxen .box")
+    pruef("größeres Lager: Boxen stehen erst zu", s.locator("#lager-boxen .box[open]").count() == 0)
+    s.evaluate("document.querySelectorAll('#lager-boxen details').forEach((d) => { d.open = true; })")
+    pruef("feindliche Daten: Lager zeigt sie als Text und passt in 360 px", boese in s.inner_text("#lager-boxen") and s.locator("#lager-boxen .box").count() == 5
+          and s.locator("#lager-boxen img, #lager-boxen a").count() == 0 and passt_in_die_breite(s), s.evaluate("document.documentElement.scrollWidth"))
+    s.screenshot(path="/tmp/app-lager-feindlich.png", full_page=True)
     s.click(".leiste button[data-ansicht='aufgaben']"); s.wait_for_selector("#aufgaben-liste li")
     pruef("feindliche Daten: kein Skript, kein Bild, kein javascript:-Link", s.evaluate("window.boese") is None and s.locator("main img").count() == 0
           and s.locator("a[href^='javascript']").count() == 0 and boese in s.inner_text("#aufgaben-liste") and passt_in_die_breite(s) and not js_fehler, js_fehler)
@@ -335,6 +411,22 @@ with sync_playwright() as p:
         ok = passt_in_die_breite(s)
         s.click("#tableau .melder[data-melder='verkauf']"); ok = ok and passt_in_die_breite(s)
         s.click("#bereich-zurueck")
+        s.click(".leiste button[data-ansicht='lager']"); s.wait_for_selector("#lager-boxen .box")
+        s.locator("#lager-boxen .teil > summary").first.click(); ok = ok and passt_in_die_breite(s)
+        # Ein langer Name bricht um, die Menge daneben bleibt in einer Zeile.
+        hoehen = s.evaluate("""() => { const t = document.querySelector('#lager-boxen .teil .name'); t.textContent = 'Winkelschlüssel Innensechskant mit Kugelkopf und langem Schaft';
+            const c = t.parentElement.querySelector('.chip'); return [c.getBoundingClientRect().height, parseFloat(getComputedStyle(c).lineHeight) || 20]; }""")
+        pruef(f"Lager: langer Name zerdrückt die Menge nicht bei {breite} px", hoehen[0] <= hoehen[1] * 1.5, hoehen)
+        # Breite des Wortes selbst messen: ein zu langes Wort ragt über sein Feld hinaus, ohne dass das Feld breiter wird.
+        schrift = s.evaluate("""document.fonts.load('500 10px "Chakra Petch"').then((f) => f.length + ' Schrift geladen, ' + getComputedStyle(document.querySelector('.leiste button')).fontSize)""")
+        leiste = s.evaluate("""[...document.querySelectorAll('.leiste button')].map((b) => {
+            const t = [...b.childNodes].find((k) => k.nodeType === 3);
+            if (!t) return [0, b.clientWidth];
+            const r = document.createRange(); r.selectNodeContents(t);
+            return [Math.ceil(r.getBoundingClientRect().width), b.clientWidth];
+        })""")
+        pruef(f"Leiste mit sechs Feldern: jedes Wort passt in sein Feld bei {breite} px", len(leiste) == 6 and all(w + 2 <= c for w, c in leiste), (leiste, schrift))
+        s.screenshot(path=f"/tmp/app-lager-{breite}.png")
         pruef(f"passt in {breite} px", ok and not js_fehler, js_fehler)
         if breite == 1280: s.screenshot(path="/tmp/app-zentrale-breit.png", full_page=True)
         s.context.close()

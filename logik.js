@@ -1,4 +1,4 @@
-/* Reine Logik ohne Browser: PROJEKTE.md und Projektdateien lesen und ändern.
+/* Reine Logik ohne Browser: PROJEKTE.md, Projektdateien und die Lagerliste lesen und ändern.
    Läuft im Browser (global LOGIK) und in Node (Tests). */
 (function (wurzel) {
   'use strict';
@@ -675,6 +675,108 @@
     return zeiten.length ? new Date(Math.max(...zeiten)) : null;
   }
 
+  /* ---------- Lager: lager/*.md im Repo 3DMOLL ---------- */
+
+  /* Eine Lagerdatei hat eine oder mehrere Tabellen
+       | Box | Platz | Zone | Was | Kenndaten | Menge | Für | Gesehen | Notiz |
+     Die Spalten werden am Kopf erkannt, „–“ heißt leer. Eine Notiz, die mit „?“ beginnt, heißt: auf dem Foto nicht
+     sicher erkannt. Nur Dateien im Ordner lager: der Pfad geht an die GitHub-API, auch zum Schreiben. */
+  const LAGERDATEI = /^lager\/[\w.-]+\.md$/;
+  const LAGER_STUFEN = ['viel', 'einige', 'wenig', 'leer'];
+  const ohneStrich = (x) => (!x || x === '–' || x === '-' ? '' : x);
+
+  function lagerSpalten(kopf) {
+    const k = kopf.map((x) => klartext(x).toLowerCase());
+    const f = (...anfaenge) => k.findIndex((x) => anfaenge.some((a) => x.startsWith(a)));
+    return { box: f('box', 'behälter', 'kiste'), platz: f('platz'), zone: f('zone'), was: f('was', 'bezeichnung'), kenndaten: f('kenndaten'),
+      menge: f('menge'), fuer: f('für'), gesehen: f('gesehen'), notiz: f('notiz') };
+  }
+
+  function lagerLesen(md, datei) {
+    const aus = [];
+    tabellenLesen(md).forEach((t) => {
+      const sp = lagerSpalten(t.kopf);
+      if (sp.box < 0 || sp.was < 0) return;
+      const hol = (z, n) => (n < 0 ? '' : ohneStrich(z.text[n] || ''));
+      t.zeilen.forEach((z) => {
+        const box = hol(z, sp.box), was = hol(z, sp.was);
+        if (!box || !was) return;
+        const notiz = hol(z, sp.notiz), gesehen = hol(z, sp.gesehen);
+        aus.push({
+          datei: datei || '', box, platz: hol(z, sp.platz), zone: hol(z, sp.zone), was, kenndaten: hol(z, sp.kenndaten),
+          menge: hol(z, sp.menge), fuer: hol(z, sp.fuer), gesehen: NUR_TAG.test(gesehen) ? gesehen : '',
+          notiz: notiz.replace(/^\?\s*/, ''), unsicher: /^\?/.test(notiz),
+        });
+      });
+    });
+    return aus;
+  }
+
+  /* Menge als Stufe: viel, einige, wenig, leer; eine Zahl heißt „zahl“ (0 ist leer); alles andere ist unbekannt (''). */
+  function lagerStufe(menge) {
+    const m = String(menge || '').trim().toLowerCase();
+    if (LAGER_STUFEN.includes(m)) return m;
+    if (/^\d+$/.test(m)) return Number(m) === 0 ? 'leer' : 'zahl';
+    return '';
+  }
+  /* Was nachgekauft werden sollte: wenig oder leer. */
+  function lagerKnapp(eintraege) {
+    return (eintraege || []).filter((e) => ['wenig', 'leer'].includes(lagerStufe(e.menge)));
+  }
+
+  /* Je Box ein Eintrag, B2 vor B10. Der Platz der Box ist der, den die meisten ihrer Zeilen nennen. */
+  function lagerBoxen(eintraege) {
+    const nach = new Map();
+    (eintraege || []).forEach((e) => { if (!nach.has(e.box)) nach.set(e.box, []); nach.get(e.box).push(e); });
+    return [...nach.entries()].map(([box, teile]) => {
+      const zahl = {};
+      teile.forEach((e) => { if (e.platz) zahl[e.platz] = (zahl[e.platz] || 0) + 1; });
+      const platz = Object.keys(zahl).sort((a, b) => zahl[b] - zahl[a] || a.localeCompare(b))[0] || '';
+      return { box, platz, teile };
+    }).sort((a, b) => a.box.localeCompare(b.box, 'de', { numeric: true }));
+  }
+
+  /* Suche: jedes Wort muss vorkommen. „c20“ findet auch „C 20“, „s203“ auch „S 203“ (je Feld ohne Leer- und Satzzeichen). */
+  const dicht = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9äöüß]+/g, '');
+  function lagerSuchen(eintraege, frage) {
+    const woerter = String(frage || '').toLowerCase().split(/\s+/).filter(Boolean);
+    if (!woerter.length) return eintraege || [];
+    return (eintraege || []).filter((e) => {
+      const felder = [e.box, e.platz, e.zone, e.was, e.kenndaten, e.menge, e.fuer, e.notiz].map((f) => String(f || '').toLowerCase());
+      const eng = felder.map(dicht);
+      return woerter.every((w) => felder.some((f) => f.includes(w)) || (dicht(w) && eng.some((f) => f.includes(dicht(w)))));
+    });
+  }
+
+  /* Die Menge genau einer Zeile ersetzen, alles andere bleibt Zeichen für Zeichen stehen. Die Zeile wird an Box, Was
+     und Kenndaten erkannt. Steht sie nicht mehr da oder mehrfach, gibt es einen Fehler: geraten wird nichts.
+     frei = true (nur für „Rückgängig“): auch der alte Wortlaut einer Menge darf zurück, etwa „3 Rollen“. */
+  function lagerMengeSetzen(md, eintrag, menge, frei) {
+    const neu = String(menge === null || menge === undefined ? '' : menge).trim();
+    const erlaubt = LAGER_STUFEN.includes(neu) || /^\d{1,6}$/.test(neu) || (frei && neu.length <= 40 && !/[|\n\r]/.test(neu));
+    if (!erlaubt) throw new Error('Menge „' + neu + '“ geht nicht. Möglich: viel, einige, wenig, leer oder eine Zahl.');
+    const zeilen = String(md).split('\n');
+    const treffer = [];
+    let sp = null;
+    zeilen.forEach((z, nr) => {
+      const s = z.trim();
+      if (!s.startsWith('|')) { sp = null; return; }
+      const c = zellen(s);
+      if (!sp) { sp = lagerSpalten(c); return; }
+      if (c.every((x) => /^:?-{3,}:?$/.test(x)) || sp.box < 0 || sp.was < 0 || sp.menge < 0) return;
+      const t = (n) => (n < 0 ? '' : ohneStrich(klartext(c[n] || '')));
+      if (t(sp.box) === eintrag.box && t(sp.was) === eintrag.was && t(sp.kenndaten) === (eintrag.kenndaten || '')) treffer.push({ nr, spalte: sp.menge });
+    });
+    const wer = eintrag.was + ' in ' + eintrag.box;
+    if (!treffer.length) throw new Error(wer + ' steht nicht mehr in der Liste. Neu laden.');
+    if (treffer.length > 1) throw new Error(wer + ' steht mehrfach in der Liste. Das klärt Claude.');
+    // Rohe Zeile an den Strichen teilen: Teil 0 ist die Einrückung vor dem ersten Strich, Zelle n ist Teil n + 1.
+    const teile = zeilen[treffer[0].nr].split('|');
+    teile[treffer[0].spalte + 1] = ' ' + (neu || '–') + ' ';
+    zeilen[treffer[0].nr] = teile.join('|');
+    return zeilen.join('\n');
+  }
+
   function aufgabeTitel(projekt, text) {
     const t = String(text || '').trim();
     return projekt ? '[' + projekt + '] ' + t : t;
@@ -717,7 +819,8 @@
     zahl, euro, euroKurz, zeitLesen, alterText, tageBis, uhrzeit, tagText, tagLesen, TAG_KURZ,
     BEREICHE, bereichVonLabel, bereichVonWerkzeugen, bereichVonAufgabe, zuletztLesen, zuletztText, punkt, stillSeitTagen, schlafende, logbuchLesen, bewegung,
     SENDER_NAMEN, lageLesen, lageStufe, lageSammeln, lageDaten, gleicherName, terminZeit, termineAb,
-    versandLage, versandZahl, knappe, gestoerteLaeufe, jetztLeiter, lageSatz, letzteMeldung };
+    versandLage, versandZahl, knappe, gestoerteLaeufe, jetztLeiter, lageSatz, letzteMeldung,
+    LAGERDATEI, LAGER_STUFEN, lagerLesen, lagerStufe, lagerKnapp, lagerBoxen, lagerSuchen, lagerMengeSetzen };
   if (typeof module !== 'undefined' && module.exports) module.exports = LOGIK;
   else wurzel.LOGIK = LOGIK;
 })(typeof window !== 'undefined' ? window : globalThis);

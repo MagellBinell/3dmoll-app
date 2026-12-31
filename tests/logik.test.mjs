@@ -354,6 +354,78 @@ test('Prüfer-Befunde: nichts raten, nichts durchlassen', () => {
   assert.deepEqual(L.laufPlanLesen('automatisch Mo-Mi und Sa 07:30').tage, [1, 2, 3, 6]);
 });
 
+test('Lager: Liste lesen', () => {
+  const l = L.lagerLesen(lies('lager/bestand.md'), 'lager/bestand.md');
+  assert.equal(l.length, 6);
+  const s = l.find((e) => e.was === 'Testschalter');
+  assert.deepEqual(s, { datei: 'lager/bestand.md', box: 'B001', platz: 'R1-2', zone: 'Elektro', was: 'Testschalter', kenndaten: 'Marke X, C 20, 3-polig',
+    menge: '2', fuer: '', gesehen: '2026-11-01', notiz: 'vom Aufdruck gelesen', unsicher: false });
+  const z = l.find((e) => e.was === 'Testzange');
+  assert.equal(z.unsicher, true);
+  assert.equal(z.notiz, 'Marke nicht lesbar');
+  assert.equal(l.find((e) => e.was === 'Testwinkel').platz, '', '„–“ ist kein Platz');
+  const p = l.find((e) => e.was === 'Testplatine');
+  assert.equal(p.kenndaten, 'ESP32, DevKit');
+  assert.equal(p.notiz, 'Datenblatt', 'Links werden zu Text');
+  assert.deepEqual(L.lagerLesen('# Nichts\n\n| Werkzeug | Wofür |\n| --- | --- |\n| A | B |\n'), [], 'fremde Tabellen zählen nicht');
+  assert.deepEqual(L.lagerLesen('| Behälter | Bezeichnung | Menge |\n| --- | --- | --- |\n| K1 | Draht | 3 m |\n| | ohne Box | 1 |\n').map((e) => [e.box, e.was, e.menge]), [['K1', 'Draht', '3 m']]);
+  assert.ok(L.LAGERDATEI.test('lager/bestand.md') && L.LAGERDATEI.test('lager/elektro.md'));
+  assert.ok(!L.LAGERDATEI.test('lager/../REGELN.md') && !L.LAGERDATEI.test('projekte/lager.md') && !L.LAGERDATEI.test('lager/unter/x.md'));
+});
+
+test('Lager: Stufen, knapp, Boxen', () => {
+  assert.deepEqual(['viel', 'Einige', 'wenig', 'leer', '3', '0', '3 m', '', '–'].map(L.lagerStufe), ['viel', 'einige', 'wenig', 'leer', 'zahl', 'leer', '', '', '']);
+  const l = L.lagerLesen(lies('lager/bestand.md'), 'lager/bestand.md');
+  assert.deepEqual(L.lagerKnapp(l).map((e) => e.was), ['Testwinkel', 'Testspray']);
+  const b = L.lagerBoxen([...l].reverse());
+  assert.deepEqual(b.map((x) => [x.box, x.platz, x.teile.length]), [['B001', 'R1-2', 3], ['B002', '', 2], ['B010', 'S1-1', 1]], 'B002 vor B010, Platz je Box');
+  assert.deepEqual(L.lagerBoxen([{ box: 'B10' }, { box: 'B2' }]).map((x) => x.box), ['B2', 'B10']);
+  assert.deepEqual(L.lagerBoxen([]), []);
+});
+
+test('Lager: Suche', () => {
+  const l = L.lagerLesen(lies('lager/bestand.md'), 'lager/bestand.md');
+  const was = (q) => L.lagerSuchen(l, q).map((e) => e.was);
+  assert.equal(was('').length, 6);
+  assert.deepEqual(was('c20'), ['Testschalter'], '„c20“ findet „C 20“');
+  assert.deepEqual(was('MESSING zoll'), ['Testwinkel'], 'alle Wörter, Groß und Klein egal');
+  assert.deepEqual(was('b001 werkzeug'), ['Testzange']);
+  assert.deepEqual(was('r1-2').length, 3, 'nach dem Platz suchen');
+  assert.deepEqual(was('kunde'), ['Testplatine']);
+  assert.deepEqual(was('testschalter messing'), [], 'Wörter aus zwei Zeilen treffen keine');
+  assert.deepEqual(was('1el'), [], 'Felder werden nicht aneinandergehängt');
+});
+
+test('Lager: Menge setzen ändert nur diese eine Zelle', () => {
+  const md = lies('lager/bestand.md');
+  const l = L.lagerLesen(md, 'lager/bestand.md');
+  const spray = l.find((e) => e.was === 'Testspray');
+  const neu = L.lagerMengeSetzen(md, spray, 'viel');
+  const a = md.split('\n'), b = neu.split('\n');
+  assert.equal(a.length, b.length);
+  const diff = a.map((z, i) => (z === b[i] ? null : i)).filter((i) => i !== null);
+  assert.equal(diff.length, 1);
+  assert.equal(a[diff[0]], '| B002 | – | Verbrauch | Testspray | 400 ml | leer | – | 2026-11-03 | – |');
+  assert.equal(b[diff[0]], '| B002 | – | Verbrauch | Testspray | 400 ml | viel | – | 2026-11-03 | – |');
+  assert.equal(L.lagerLesen(neu).find((e) => e.was === 'Testspray').menge, 'viel');
+  // Zeile mit Formatierung in den Kenndaten wird trotzdem erkannt, die Formatierung bleibt stehen.
+  const platine = L.lagerMengeSetzen(md, l.find((e) => e.was === 'Testplatine'), '0');
+  assert.ok(platine.includes('| B010 | S1-1 | Elektronik | Testplatine | ESP32, `DevKit` | 0 | Kunde |'));
+  assert.equal(L.lagerMengeSetzen(md, spray, 'leer'), md, 'gleiche Menge: Datei bleibt gleich');
+  assert.throws(() => L.lagerMengeSetzen(md, spray, 'ganz viel'), /geht nicht/);
+  assert.throws(() => L.lagerMengeSetzen(md, spray, 'a|b', true), /geht nicht/);
+  assert.throws(() => L.lagerMengeSetzen(md, spray, ''), /geht nicht/);
+  assert.ok(L.lagerMengeSetzen(md, spray, '3 Rollen', true).includes('| Testspray | 400 ml | 3 Rollen |'), 'Rückgängig darf den alten Wortlaut zurückschreiben');
+  assert.ok(L.lagerMengeSetzen(md, spray, '', true).includes('| Testspray | 400 ml | – |'), 'leerer alter Wert wird wieder „–“');
+  assert.throws(() => L.lagerMengeSetzen(md, { box: 'B099', was: 'Gibtsnicht', kenndaten: '' }, 'leer'), /steht nicht mehr/);
+  const doppelt = md + '| B002 | – | Verbrauch | Testspray | 400 ml | 1 | – | 2026-11-04 | – |\n';
+  assert.throws(() => L.lagerMengeSetzen(doppelt, spray, 'viel'), /mehrfach/);
+  // Gleicher Name in einer anderen Box bleibt unberührt.
+  const zwei = md + '| B003 | – | Verbrauch | Testspray | 400 ml | 5 | – | 2026-11-04 | – |\n';
+  const z = L.lagerMengeSetzen(zwei, spray, 'wenig');
+  assert.ok(z.includes('| B003 | – | Verbrauch | Testspray | 400 ml | 5 |') && z.includes('| B002 | – | Verbrauch | Testspray | 400 ml | wenig |'));
+});
+
 test('Installierbar: Manifest und Service Worker nennen nur vorhandene Dateien, Symbole stimmen', () => {
   const wurzel = (n) => new URL('../' + n, import.meta.url);
   const manifest = JSON.parse(readFileSync(wurzel('manifest.webmanifest'), 'utf8'));

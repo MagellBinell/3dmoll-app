@@ -1,7 +1,7 @@
 # 3DMOLL Zentrale
 
 Daniels Kommandozentrale fürs Handy: Lage auf einen Blick, das Eine, was als Nächstes dran ist, Aufgaben, Projekte,
-Verkauf, Werkstatt, Programme, Familie, Läufe und Geräte. Alles kommt aus dem Repo `MagellBinell/3DMOLL`; die App
+Verkauf, Werkstatt, Lager, Programme, Familie, Läufe und Geräte. Alles kommt aus dem Repo `MagellBinell/3DMOLL`; die App
 liest und schreibt dort direkt und hält selbst keine Daten.
 
 ## Was die Zentrale zeigt
@@ -13,6 +13,7 @@ liest und schreibt dort direkt und hält selbst keine Daten.
 | Projekte | `PROJEKTE.md`, nächster Schritt aus `projekte/<name>.md` | live |
 | Werkzeuge, feste Läufe (Soll) | `WERKZEUGE.md` | live |
 | Maschinen, Geräte | `GERAETE.md` | live |
+| Lager (Reiter): was in welcher Box liegt und wo sie steht, mit Suche | jede Datei `lager/*.md` | live |
 | Logbuch | die letzten 100 Commits auf `main` („`<projekt>: was passiert ist`“) | live |
 | Verkauf, Termine, Läufe (Ist) | **Sender** im Zweig `lage` von 3DMOLL: `shop.json`, `etsy.json`, `laeufe.json`, `termine.json` | so alt wie der letzte Lauf, steht immer dabei |
 
@@ -33,6 +34,8 @@ SolarSketch), 6 der Rest. In 4 bis 6 zuerst das zuletzt bewegte Projekt. „Nich
 
 - Aufgabe abhaken (schließt das Issue, mit „Rückgängig“), Aufgabe für dich oder Auftrag an Claude anlegen.
 - Status und nächsten Schritt eines Projekts; die App schreibt dann `PROJEKTE.md` und die Projektdatei zusammen.
+- Im Lager die Menge eines Teils (viel, einige, wenig, leer), mit „Rückgängig“. Geändert wird nur diese eine Zelle der
+  Lagerliste. Neue Teile, Boxen und Plätze trägt Claude im Repo ein, nicht die App.
 - Sonst nichts. In den Zweig `lage` schreibt die App nie.
 
 ## Datenschutz und Sicherheit
