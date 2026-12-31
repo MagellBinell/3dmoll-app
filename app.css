@@ -297,6 +297,19 @@ details.klapp > summary { cursor: pointer; color: var(--text-2); font-size: 14px
 #bereich-inhalt h3 { display: flex; align-items: baseline; gap: 8px; }
 #bereich-inhalt h3 .zahl { margin-left: auto; font-size: 12.5px; font-weight: 500; color: var(--text-3); }
 
+/* ---------- Lager ---------- */
+.lager-stand { margin: 10px 2px 12px; }
+/* Der Name bricht um, Platz und Menge behalten ihre Breite (höchstens die halbe Zeile, erst darüber brechen sie selbst um). */
+.box > summary .name, .teil > summary .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.box > summary .platz { flex: none; max-width: 50%; font-size: 13px; font-weight: 500; color: var(--text-2); overflow-wrap: anywhere; text-align: right; }
+.box > summary .platz.offen { color: var(--text-3); font-weight: 400; }
+.chip.fehlt { color: var(--achtung); } .chip.fehlt::before { border: 2px dashed var(--achtung); }
+.teil .chip { flex: none; max-width: 50%; white-space: normal; overflow-wrap: anywhere; }
+.teil .mengen { margin: 2px 0 12px; }
+.teil .mengen button { min-height: 40px; padding: 0 13px; }
+.teil .mengen button:disabled { opacity: .5; }
+#lager-knapp .punkte { list-style: none; padding-left: 0; }
+
 /* ---------- Leiste unten ---------- */
 .leiste { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; align-items: stretch; justify-content: center; background: var(--raum);
           border-top: 1px solid var(--linie); padding-bottom: env(safe-area-inset-bottom); }
@@ -307,6 +320,8 @@ details.klapp > summary { cursor: pointer; color: var(--text-2); font-size: 14px
 .leiste button.plus { flex: none; align-self: center; width: 52px; min-height: 52px; height: 52px; margin: 0 6px; border-radius: 50%; background: var(--akzent); color: var(--akzent-fg); box-shadow: none; }
 .leiste button.plus .zeichen { width: 26px; height: 26px; stroke-width: 2.2; }
 .leiste button.plus[aria-current="page"] { color: var(--akzent-fg); box-shadow: 0 0 0 3px var(--raum), 0 0 0 5px var(--akzent); }
+/* Sechs Felder: auf schmalen Handys die Wörter etwas kleiner, damit „Werkzeuge“ ganz in sein Feld passt. */
+@media (max-width: 420px) { .leiste button { font-size: 10.5px; } .leiste button.plus { margin: 0 3px; } }
 
 /* ---------- Meldung ---------- */
 .meldung { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom)); max-width: 92vw; z-index: 7;

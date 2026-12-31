@@ -27,6 +27,8 @@ klon = Path(a.klon).expanduser()
 dateien = {n: (klon / n).read_text(encoding="utf-8") for n in ("PROJEKTE.md", "WERKZEUGE.md", "GERAETE.md") if (klon / n).exists()}
 for f in (klon / "projekte").glob("*.md"):
     dateien["projekte/" + f.name] = f.read_text(encoding="utf-8")
+for f in (klon / "lager").glob("*.md"):
+    dateien["lager/" + f.name] = f.read_text(encoding="utf-8")
 lage = {f.name: f.read_text(encoding="utf-8") for f in Path(a.lage).glob("*.json")} if a.lage else None
 lies = lambda pfad: json.loads(Path(pfad).read_text(encoding="utf-8")) if pfad else []
 n = Nachbau(dateien, lies(a.aufgaben), lage, lies(a.logbuch), [])
@@ -54,7 +56,7 @@ with sync_playwright() as pw:
         bild("bereich-" + feld, True)
         s.click("#bereich-zurueck")
     s.click(".kachel[data-kachel='logbuch'] .kachel-kopf"); bild("bereich-logbuch"); s.click("#bereich-zurueck")
-    for reiter in ("aufgaben", "projekte", "werkzeuge", "neu"):
+    for reiter in ("aufgaben", "projekte", "lager", "werkzeuge", "neu"):
         s.click(f".leiste button[data-ansicht='{reiter}']"); s.wait_for_timeout(150); bild("reiter-" + reiter)
     s.click("#zu-einstellungen"); bild("einstellungen", True)
     breit = b.new_context(viewport={"width": 1280, "height": 900}, timezone_id="Europe/Berlin", locale="de-DE")

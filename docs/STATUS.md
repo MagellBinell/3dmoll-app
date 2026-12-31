@@ -2,7 +2,13 @@
 
 ## Aktuell
 
-- **Stand:** Fassung 8: neues App-Symbol (Schriftzug über der Lichtkante eines Planeten, wie das Sichtfenster; Daniel 2026-12-29: „Kannst du das Symbol der App noch ändern“, Motiv von Claude gewählt). Inhalt wie Fassung 7, die Kommandozentrale (Daniel 2026-12-29: „mach daraus meine Kommandozentrale, wo alles
+- **Stand:** Fassung 9: Reiter „Lager“ (Daniel 2026-12-31: „Kannst du das in meiner App hinzufügen“). Liest jede Datei
+  `lager/*.md` aus 3DMOLL: Boxen der Reihe nach mit Platz und Zahl, Suche über alle Felder („c20“ findet „C 20“),
+  je Teil Platz, Zone, Notiz (was auf dem Foto nicht sicher war, steht dabei), zuletzt gesehen. Menge mit einem Tipp
+  auf viel, einige, wenig, leer, samt „Rückgängig“: geschrieben wird genau diese Zelle. „Wenig oder leer“ steht oben
+  als Liste. In der Werkstatt (Kachel und Bereich) führt die Zeile „Lager“ in den Reiter. Die Leiste hat jetzt sechs
+  Felder, auf schmalen Handys mit kleinerer Schrift.
+  Davor Fassung 8: neues App-Symbol (Schriftzug über der Lichtkante eines Planeten, wie das Sichtfenster; Daniel 2026-12-29: „Kannst du das Symbol der App noch ändern“, Motiv von Claude gewählt). Inhalt wie Fassung 7, die Kommandozentrale (Daniel 2026-12-29: „mach daraus meine Kommandozentrale, wo alles
   zusammenläuft … richtig spacig“). Neue Startansicht „Zentrale“: Sichtfenster mit Sammelmeldung (Lichtkante in der
   Farbe der Lage), „Jetzt dran“ nach fester Leiter, Meldetableau mit acht Feldern, „Wartet auf dich“, Kacheln
   Verkauf, Werkstatt, Läuft von selbst, Familie, Logbuch. Je Bereich eine Detailansicht. Aufgaben, Projekte,
@@ -12,7 +18,8 @@
   Sender `laeufe` frisch ist, sonst „Nichts gemeldet“ mit dem Alter der letzten Meldung. Ein Lauf ist nur grün, wenn
   der Sender ihn gesehen hat; was nur in `WERKZEUGE.md` steht, heißt „laut Liste“. Ohne Sender `versand` steht
   „Shopify: kein Versand offen“, nie „kein Versand offen“. Lädt nur ein Teil, bleibt der Stand alt und das Band sagt es.
-- **Offen:** Auf dem echten Handy noch nicht gesehen. Gegen das echte GitHub nicht geklickt (nur die Lesewege
+- **Offen:** Auf dem echten Handy noch nicht gesehen, auch der Reiter „Lager“ nicht; die Menge ist gegen das echte GitHub
+  noch nicht geschrieben worden (nur gegen die nachgebaute API). Gegen das echte GitHub nicht geklickt (nur die Lesewege
   `git/trees`, `git/blobs`, `commits` mit `gh api` gegen 3DMOLL geprüft).
 - **Bekannte Lücken:** Zeitpläne mit verschiedenen Uhrzeiten je Tag („Di 08:00 und Fr 16:00“) liest `laufPlanLesen`
   nicht, der Lauf steht dann ohne nächsten Termin. Scheitert eine einzelne Projektdatei, fehlt der Hinweis, welche.
@@ -25,6 +32,7 @@
 
 | Datum | Was |
 | --- | --- |
+| 2026-12-31 | Fassung 9: Reiter „Lager“ mit Suche, Ansicht je Box und Menge zum Antippen; Zeile „Lager“ in der Werkstatt; sechs Felder in der Leiste |
 | 2026-12-29 | Fassung 8: neues App-Symbol passend zur Zentrale, dazu eine randlose Fassung für Android. Bau mit `werkzeuge/symbol.py`. Nachgezogen: Prüfsumme hinter jeder Symbol-Adresse, weil Chrome (seit 144) eine Symbol-Adresse als unveränderlich behandelt. Ein installiertes Symbol tauscht Chrome frühestens beim nächsten Prüfen (höchstens einmal in 24 Stunden, beim Öffnen) und erst, wenn die App zu ist, das Handy lädt und im WLAN ist; bei deutlich anderem Bild fragt es vorher |
 | 2026-12-29 | Fassung 7: Kommandozentrale. Entwurf mit drei Agenten (Datenfluss, Optik, Daniels Sicht), unabhängige Prüfung vor dem Merge |
 | 2026-12-21 | Fassung 6: echtes Logo (weiß auf Schwarz wie auf 3dmoll.de) im Kopf und im App-Symbol, Kopf schwarz |

@@ -59,7 +59,7 @@
     <dl class="typenschild" id="typenschild">
       <div><dt>Hersteller</dt><dd>3DMOLL, Ulm</dd></div>
       <div><dt>Typ</dt><dd>Zentrale</dd></div>
-      <div><dt>Fassung</dt><dd>8</dd></div>
+      <div><dt>Fassung</dt><dd>9</dd></div>
       <div><dt>Baujahr</dt><dd>2026</dd></div>
     </dl>
   </section>
@@ -109,6 +109,19 @@
     <div id="werkzeug-bereiche"></div>
     <p id="werkzeuge-leer" class="leer" hidden>Nichts gefunden.</p>
     <p class="hinweis">Alles, womit du arbeitest, und was von selbst läuft. Antippen zeigt, wie du es nutzt und wie weit es ist. Quelle: WERKZEUGE.md in 3DMOLL.</p>
+  </section>
+
+  <!-- Lager: was in welcher Box liegt und wo sie steht, aus dem Ordner lager in 3DMOLL -->
+  <section id="ansicht-lager" class="ansicht" hidden>
+    <input type="search" id="lager-suche" class="feld" placeholder="Suchen: Teil, Box, Platz">
+    <p id="lager-stand" class="hinweis lager-stand"></p>
+    <details id="lager-knapp" class="kasten" hidden>
+      <summary><span class="name">Wenig oder leer</span><span class="zahl" id="lager-knapp-zahl"></span></summary>
+      <ul id="lager-knapp-liste" class="punkte"></ul>
+    </details>
+    <div id="lager-boxen"></div>
+    <p id="lager-leer" class="leer" hidden></p>
+    <p class="hinweis">Was in welcher Box liegt und wo sie steht. Antippen zeigt Platz, Notiz und Menge. Neue Box: Inhalt mit dem Etikett fotografieren und an Claude schicken. Quelle: Ordner lager in 3DMOLL.</p>
   </section>
 
   <!-- Projekt im Detail -->
@@ -179,7 +192,7 @@
     <div id="e-sender" class="senderliste"></div>
     <p id="e-sender-leer" class="leer" hidden>Noch kein Sender.</p>
 
-    <p class="hinweis">Fassung 8 (2026-12-29)</p>
+    <p class="hinweis">Fassung 9 (2026-12-31)</p>
   </section>
 </main>
 
@@ -188,6 +201,7 @@
   <button data-ansicht="aufgaben"><span data-zeichen="aufgaben"></span>Aufgaben</button>
   <button data-ansicht="neu" class="plus" aria-label="Neue Aufgabe" title="Neue Aufgabe"><span data-zeichen="plus"></span></button>
   <button data-ansicht="projekte"><span data-zeichen="projekte"></span>Projekte</button>
+  <button data-ansicht="lager"><span data-zeichen="lager"></span>Lager</button>
   <button data-ansicht="werkzeuge"><span data-zeichen="werkzeuge"></span>Werkzeuge</button>
 </nav>
 

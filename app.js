@@ -1,5 +1,5 @@
 /* 3DMOLL Zentrale: Lage, Aufgaben (Issues), Projekte (PROJEKTE.md, projekte/*.md), Werkzeuge (WERKZEUGE.md),
-   Geräte (GERAETE.md) und der Stand der Sender (Zweig „lage“), alles direkt aus dem Repo 3DMOLL.
+   Geräte (GERAETE.md), Lager (lager/*.md) und der Stand der Sender (Zweig „lage“), alles direkt aus dem Repo 3DMOLL.
    Kein Server: der Browser spricht nur mit api.github.com, der Schlüssel bleibt in diesem Gerät. */
 'use strict';
 
@@ -10,7 +10,7 @@ const PRAEFIX = '3dmoll-';
 const SPEICHER = {
   token: '3dmoll-token', projekte: '3dmoll-projekte', aufgaben: '3dmoll-aufgaben', schritte: '3dmoll-schritte', werkzeuge: '3dmoll-werkzeuge',
   geraete: '3dmoll-geraete', lage: '3dmoll-lage', logbuch: '3dmoll-logbuch', erledigt: '3dmoll-erledigt', shas: '3dmoll-shas',
-  geladen: '3dmoll-geladen', verschoben: '3dmoll-verschoben',
+  geladen: '3dmoll-geladen', verschoben: '3dmoll-verschoben', lager: '3dmoll-lager',
 };
 const LOGBUCH_SEITE = 100; // so viele Commits holt das Logbuch (eine Seite)
 const ZEITLIMIT = 20000; // ms je Anfrage, damit „lädt …“ nie hängen bleibt
@@ -30,6 +30,10 @@ const zustand = {
   wAuf: new Set(),      // aufgeklappte Werkzeuge, damit Neuzeichnen sie nicht zuklappt
   tiefe: 0,             // Schritte im Verlauf seit dem Start
   jetztGesperrt: false, // kurz nach einem Tipp auf der Karte „Jetzt“: ein Doppeltipp soll nicht die nächste Aufgabe treffen
+  lager: {},            // Lagerdatei (Pfad) → ihre Zeilen
+  lsuche: '', lOffen: new Set(), lAuf: new Set(), lErsterBlick: true,
+  lSpeichert: false,    // eine Menge wird gerade geschrieben: solange sind die Mengen-Knöpfe gesperrt
+  lGeschrieben: new Map(), // eben hier geänderte Lagerdateien (Pfad → Zeit), damit ein älteres Laden sie nicht zurückdreht
 };
 
 /* ---------- kleine Helfer ---------- */
@@ -153,6 +157,7 @@ async function wissenLaden(lauf) {
     (neu('PROJEKTE.md') || !zustand.projekte.length) && holen('PROJEKTE.md', (t) => { zustand.projekte = L.projekteLesen(t); merken(SPEICHER.projekte, zustand.projekte); zeichneProjekte(); }),
     (neu('WERKZEUGE.md') || !zustand.werkzeuge.bereiche.length) && baum['WERKZEUGE.md'] && holen('WERKZEUGE.md', (t) => { zustand.werkzeuge = L.werkzeugeLesen(t); merken(SPEICHER.werkzeuge, zustand.werkzeuge); zeichneWerkzeuge(); }),
     (neu('GERAETE.md') || !zustand.geraete.maschinen.length) && baum['GERAETE.md'] && holen('GERAETE.md', (t) => { zustand.geraete = L.geraeteLesen(t); merken(SPEICHER.geraete, zustand.geraete); }),
+    lagerLaden(baum, lauf),
   ]);
   // Nächste Schritte: je geänderter Projektdatei eine Anfrage, höchstens 6 gleichzeitig.
   const warte = zustand.projekte.filter((p) => baum[p.datei] && (zustand.shas[p.datei] !== baum[p.datei] || !(p.projekt in zustand.schritte)));
@@ -171,6 +176,25 @@ async function wissenLaden(lauf) {
   gilt(lauf);
   merken(SPEICHER.schritte, zustand.schritte);
   merken(SPEICHER.shas, zustand.shas);
+}
+
+/* Lager: jede Datei im Ordner lager. Geholt wird nur, was neu ist; was es nicht mehr gibt, fällt weg.
+   Eine Datei, deren Menge hier in der letzten Minute geändert wurde, bleibt, wie sie ist: die Antwort kann älter sein. */
+async function lagerLaden(baum, lauf) {
+  const pfade = Object.keys(baum).filter((p) => L.LAGERDATEI.test(p));
+  const eben = (p) => zustand.lGeschrieben.has(p) && Date.now() - zustand.lGeschrieben.get(p) < 60000;
+  await Promise.all(pfade.map(async (p) => {
+    if (eben(p) || (Array.isArray(zustand.lager[p]) && zustand.shas[p] === baum[p])) return;
+    const t = await blobText(baum[p]);
+    gilt(lauf);
+    if (eben(p)) return;
+    zustand.lager[p] = L.lagerLesen(t, p);
+    zustand.shas[p] = baum[p];
+  }));
+  gilt(lauf);
+  Object.keys(zustand.lager).forEach((p) => { if (!pfade.includes(p)) delete zustand.lager[p]; });
+  merken(SPEICHER.lager, zustand.lager);
+  zeichneLager();
 }
 
 /* Zweig „lage“: je Sender eine Datei. Gibt es den Zweig nicht, sendet eben noch niemand. */
@@ -423,6 +447,97 @@ function zeichneWerkzeuge() {
 }
 const werkzeugeVon = (titel) => ((zustand.werkzeuge.bereiche || []).find((b) => b.titel === titel) || { eintraege: [] }).eintraege;
 
+/* ---------- Lager ---------- */
+
+function lagerAlle() {
+  return Object.keys(zustand.lager || {}).filter((p) => L.LAGERDATEI.test(p) && Array.isArray(zustand.lager[p])).sort().flatMap((p) => zustand.lager[p]);
+}
+const lagerSchluessel = (e) => [e.datei, e.box, e.was, e.kenndaten].join('|');
+const mengeText = (e) => (L.lagerStufe(e.menge) === 'zahl' ? e.menge + ' Stück' : e.menge || 'Menge offen');
+
+/* Menge einer Zeile ändern: Datei frisch holen, nur diese eine Zelle ersetzen, zurückschreiben.
+   zurueck = true ist „Rückgängig“ und darf den alten Wortlaut wieder eintragen. */
+async function lagerMengeSpeichern(e, menge, zurueck) {
+  if (zustand.lSpeichert || !L.LAGERDATEI.test(e.datei) || (!zurueck && e.menge === menge)) return;
+  const alt = e.menge;
+  zustand.lSpeichert = true;
+  zeichneLager();
+  try {
+    const d = await dateiHolen(e.datei);
+    const neu = L.lagerMengeSetzen(d.text, e, menge, Boolean(zurueck));
+    if (neu !== d.text) {
+      const r = await dateiSchreiben(e.datei, neu, d.sha, 'lager: ' + e.was.slice(0, 80) + ' in ' + e.box.slice(0, 20) + ', Menge jetzt ' + (menge || 'offen') + ' (App)');
+      zustand.lGeschrieben.set(e.datei, Date.now());
+      if (r && r.content && r.content.sha) zustand.shas[e.datei] = r.content.sha; else delete zustand.shas[e.datei];
+      merken(SPEICHER.shas, zustand.shas);
+    }
+    zustand.lager[e.datei] = L.lagerLesen(neu, e.datei);
+    merken(SPEICHER.lager, zustand.lager);
+    const jetzt = { ...e, menge };
+    melden(e.was + ': ' + mengeText(jetzt), false, zurueck ? null : { text: 'Rückgängig', tun: () => lagerMengeSpeichern(jetzt, alt, true) });
+  } catch (f) { melden(f.message, true); }
+  zustand.lSpeichert = false;
+  zeichneLager(); zeichneZentrale();
+  if (zustand.ansicht === 'bereich') zeichneBereich();
+}
+
+/* Menge als Wort oder Zahl mit einer Form dazu: Punkt ist da, Ring wird knapp, gestrichelter Ring ist leer. */
+function mengeChip(e) {
+  const st = L.lagerStufe(e.menge);
+  return el('span', { class: 'chip ' + (st === 'leer' ? 'fehlt' : st === 'wenig' ? 'idee' : st ? 'aktiv' : 'ruht') }, mengeText(e)); // „fehlt“, weil .leer schon der leere Zustand einer Liste ist
+}
+
+function lagerZeile(e) {
+  const schl = lagerSchluessel(e), st = L.lagerStufe(e.menge), tag = L.tagLesen(e.gesehen);
+  const kopf = el('summary', {},
+    el('div', { class: 'oben' }, el('span', { class: 'name' }, e.was), mengeChip(e)),
+    e.kenndaten ? el('div', { class: 'unter' }, e.kenndaten) : null);
+  const mengen = el('div', { class: 'segmente mengen', role: 'group', 'aria-label': 'Menge von ' + e.was },
+    ...L.LAGER_STUFEN.map((m) => el('button', { 'data-menge': m, 'aria-pressed': String(st === m), disabled: zustand.lSpeichert, onclick: () => lagerMengeSpeichern(e, m) }, m)));
+  const d = el('details', { class: 'werkzeug teil', open: zustand.lAuf.has(schl) ? true : null }, kopf,
+    el('p', {}, el('b', {}, 'Wo: '), [e.box, e.platz || 'Platz offen', e.zone].filter(Boolean).join(' · ')),
+    e.fuer ? el('p', {}, el('b', {}, 'Für: '), e.fuer) : null,
+    e.notiz ? el('p', {}, el('b', {}, e.unsicher ? 'Nicht sicher erkannt: ' : 'Notiz: '), e.notiz) : null,
+    tag ? el('p', {}, el('b', {}, 'Zuletzt gesehen: '), tag.getDate() + '.' + (tag.getMonth() + 1) + '.' + tag.getFullYear()) : null,
+    mengen);
+  d.addEventListener('toggle', () => { if (d.open) zustand.lAuf.add(schl); else zustand.lAuf.delete(schl); });
+  return el('li', {}, d);
+}
+
+function zeichneLager() {
+  const alle = lagerAlle(), alleBoxen = L.lagerBoxen(alle);
+  const q = zustand.lsuche.trim();
+  // Beim ersten Blick auf ein kleines Lager stehen die Boxen offen, danach gilt, was Daniel auf- und zuklappt.
+  if (zustand.lErsterBlick && alleBoxen.length) { zustand.lErsterBlick = false; if (alleBoxen.length <= 3) alleBoxen.forEach((b) => zustand.lOffen.add(b.box)); }
+  const treffer = L.lagerSuchen(alle, q), boxen = L.lagerBoxen(treffer);
+  $('lager-boxen').replaceChildren(...boxen.map((b) => {
+    const d = el('details', { class: 'bereich box', 'data-box': b.box, open: q || zustand.lOffen.has(b.box) ? true : null },
+      el('summary', {}, el('span', { class: 'name' }, b.box), el('span', { class: 'platz' + (b.platz ? '' : ' offen') }, b.platz || 'Platz offen'), el('span', { class: 'zahl' }, String(b.teile.length))),
+      el('ul', { class: 'werkzeuge' }, ...b.teile.map(lagerZeile)));
+    d.addEventListener('toggle', () => { if (!zustand.lsuche.trim()) { if (d.open) zustand.lOffen.add(b.box); else zustand.lOffen.delete(b.box); } });
+    return d;
+  }));
+  const ohnePlatz = alleBoxen.filter((b) => !b.platz).length;
+  $('lager-stand').textContent = !alle.length ? '' : q ? mehrzahl(treffer.length, 'Treffer', 'Treffer') + ' in ' + mehrzahl(boxen.length, 'Box', 'Boxen')
+    : [mehrzahl(alleBoxen.length, 'Box', 'Boxen'), mehrzahl(alle.length, 'Teil', 'Teile'), ohnePlatz ? ohnePlatz + ' ohne Platz' : ''].filter(Boolean).join(' · ');
+  const leer = $('lager-leer');
+  leer.hidden = boxen.length > 0;
+  leer.textContent = alle.length ? 'Nichts gefunden.' : 'Noch nichts aufgenommen.';
+  const knapp = q ? [] : L.lagerKnapp(alle);
+  $('lager-knapp-liste').replaceChildren(...knapp.map((e) => el('li', {}, e.was + ' (' + [e.box, e.platz].filter(Boolean).join(', ') + '): ' + mengeText(e))));
+  $('lager-knapp-zahl').textContent = String(knapp.length);
+  $('lager-knapp').hidden = knapp.length === 0;
+}
+
+/* Zeile „Lager“ in der Werkstatt: führt in den Reiter. Ohne aufgenommene Teile gibt es sie nicht. */
+function lagerReihe() {
+  const alle = lagerAlle();
+  if (!alle.length) return null;
+  const knapp = L.lagerKnapp(alle).length;
+  return reihe({ zeichen: 'lager', titel: 'Lager', unter: mehrzahl(L.lagerBoxen(alle).length, 'Box', 'Boxen') + ' · ' + mehrzahl(alle.length, 'Teil', 'Teile'),
+    rechts: knapp ? knapp + ' knapp' : '', tun: () => zeige('lager') });
+}
+
 /* ---------- Bausteine der Zentrale ---------- */
 
 function standText(zeit, jetzt) {
@@ -533,7 +648,7 @@ function kachelWerkstatt(lg, jetzt, voll) {
   const reihen = maschinenReihen(lg, voll);
   const st = live ? senderStand(live, jetzt) : { text: '', stufe: '' };
   return kachel({ id: 'werkstatt', titel: 'Werkstatt', vollTitel: 'Maschinen', voll, zeichen: 'werkstatt', stand: st.text, stufe: st.stufe, ziel: () => oeffneBereich('werkstatt') },
-    ...reihen, reihen.length ? null : satz('Noch keine Maschinen geladen.'),
+    ...reihen, reihen.length ? null : satz('Noch keine Maschinen geladen.'), lagerReihe(),
     live ? null : satz('Fräse, Drucker und Laser melden sich noch nicht selbst. Stand kommt aus den Projekten.'));
 }
 
@@ -887,7 +1002,7 @@ function zeichneSender() {
 }
 
 function zeichneAlles() {
-  zeichneAufgaben(); zeichneProjekte(); zeichneWerkzeuge(); zeichneZentrale(); zeichneSender();
+  zeichneAufgaben(); zeichneProjekte(); zeichneWerkzeuge(); zeichneLager(); zeichneZentrale(); zeichneSender();
   if (zustand.ansicht === 'bereich') zeichneBereich();
 }
 
@@ -939,6 +1054,7 @@ document.querySelectorAll('#ansicht-projekte .segmente button').forEach((b) => b
 }));
 $('projekt-suche').addEventListener('input', (e) => { zustand.suche = e.target.value; zeichneProjekte(); });
 $('werkzeug-suche').addEventListener('input', (e) => { zustand.wsuche = e.target.value; zeichneWerkzeuge(); });
+$('lager-suche').addEventListener('input', (e) => { zustand.lsuche = e.target.value; zeichneLager(); });
 $('zurueck').addEventListener('click', () => zurueck(() => { if (zustand.von === 'bereich' && zustand.bereich) oeffneBereich(zustand.bereich, true); else zeige(zustand.von === 'zentrale' ? 'zentrale' : 'projekte', true); }));
 $('bereich-zurueck').addEventListener('click', () => zurueck(() => zeige('zentrale', true)));
 $('wartet-alle').addEventListener('click', () => zeige('aufgaben'));
@@ -983,8 +1099,9 @@ $('e-loeschen').addEventListener('click', () => {
     Object.keys(localStorage).filter((k) => k.startsWith(PRAEFIX)).forEach((k) => localStorage.removeItem(k));
   } catch { /* nichts zu tun */ }
   Object.assign(zustand, { projekte: [], aufgaben: [], schritte: {}, werkzeuge: { bereiche: [], klaeren: [] }, geraete: { geraete: [], maschinen: [], dienste: [] },
-    lageRoh: {}, logbuchRoh: [], erledigt: [], shas: {}, geladen: 0, netzFehler: '', verschoben: {}, laedt: false, lauf: zustand.lauf + 1 });
-  zustand.zuletztZu.clear();
+    lageRoh: {}, logbuchRoh: [], erledigt: [], shas: {}, geladen: 0, netzFehler: '', verschoben: {}, laedt: false, lauf: zustand.lauf + 1,
+    lager: {}, lSpeichert: false });
+  zustand.zuletztZu.clear(); zustand.lGeschrieben.clear();
   zeichneAlles(); $('e-stand').textContent = 'Schlüssel und Zwischenspeicher entfernt.';
 });
 
@@ -1001,6 +1118,7 @@ zustand.erledigt = lesen(SPEICHER.erledigt, []);
 zustand.shas = lesen(SPEICHER.shas, {});
 zustand.geladen = lesen(SPEICHER.geladen, 0);
 zustand.verschoben = lesen(SPEICHER.verschoben, {});
+zustand.lager = lesen(SPEICHER.lager, {});
 try { history.replaceState({ ansicht: 'zentrale', tiefe: 0 }, ''); } catch { /* ohne Verlauf geht es auch */ }
 zeichneAlles();
 if (token()) allesLaden(); else zeige('einstellungen', true);

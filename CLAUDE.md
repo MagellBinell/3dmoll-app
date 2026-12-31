@@ -12,7 +12,7 @@
 ## Was das Projekt ist
 
 Daniels Kommandozentrale (PWA, nur HTML/JS, GitHub Pages) für alles, was in `MagellBinell/3DMOLL` steht: Lage,
-Aufgaben, Projekte, Werkzeuge, Läufe, Geräte, dazu die Sender im Zweig `lage` (Shops, Termine, Zustand der Läufe).
+Aufgaben, Projekte, Werkzeuge, Läufe, Geräte, Lager, dazu die Sender im Zweig `lage` (Shops, Termine, Zustand der Läufe).
 Kein eigener Server, keine eigene Datenhaltung: 3DMOLL bleibt die einzige Wahrheit. Seit 2026-12-20 Daniels einzige
 Startseite am Handy.
 
@@ -34,14 +34,19 @@ Startseite am Handy.
   „Für mich“, Start aus dem Zwischenspeicher ohne Netz, der vorhandene Schlüssel (`3dmoll-token`) gilt weiter.
 - Nur dunkel. Zustand nie nur über Farbe: Kreis läuft, Dreieck Achtung, Quadrat Störung, Ring ruht, gestrichelt kein Signal.
 - Bewegung nur als Antwort (Laden, Start). Zwei Sekunden nach dem Start läuft keine Animation mehr (Test).
+- **Lager** (Reiter, seit Fassung 9): gelesen wird jede Datei `lager/*.md` aus 3DMOLL (`lagerLesen`, Spalten am Kopf erkannt).
+  Geschrieben wird nur die Menge einer Zeile (`lagerMengeSetzen`): Datei frisch holen, genau eine Zelle ersetzen, mit
+  „Rückgängig“. Zeilen, Plätze und Texte ändert Claude im Repo 3DMOLL, nie die App. Die echte Lagerliste gehört nicht
+  in dieses Repo: `tests/fixtures/lager/` ist erfunden. „Wenig oder leer“ ist keine Stufe von „Jetzt dran“.
+- Die Leiste unten hat sechs Felder. Ein siebtes passt bei 360 px nicht mehr (Test „jedes Wort passt in sein Feld“).
 - Neuer Stand der App: `STAND` in `sw.js` hochzählen, neue Dateien dort in `DATEIEN` eintragen, sonst hängt das Handy am alten.
 
 ## Aufbau
 
 | Datei | Inhalt |
 | --- | --- |
-| `index.html`, `app.css` | Oberfläche (mobil zuerst, nur dunkel): Zentrale, Bereich, Aufgaben, Projekte, Werkzeuge, Neu, Einstellungen |
-| `logik.js` | Alles ohne Browser Testbare: `PROJEKTE.md`, Projektdateien, `WERKZEUGE.md`, `GERAETE.md` lesen und ändern, Zeitpläne der Läufe, Lage (`lageLesen`, `lageStufe`), Bereiche, Logbuch, `jetztLeiter` |
+| `index.html`, `app.css` | Oberfläche (mobil zuerst, nur dunkel): Zentrale, Bereich, Aufgaben, Projekte, Lager, Werkzeuge, Neu, Einstellungen |
+| `logik.js` | Alles ohne Browser Testbare: `PROJEKTE.md`, Projektdateien, `WERKZEUGE.md`, `GERAETE.md` lesen und ändern, Zeitpläne der Läufe, Lage (`lageLesen`, `lageStufe`), Bereiche, Logbuch, `jetztLeiter`, Lager (`lagerLesen`, `lagerSuchen`, `lagerBoxen`, `lagerMengeSetzen`) |
 | `zeichen.js` | Zeichen als feste Inline-SVGs |
 | `app.js` | GitHub-Zugriffe, Zwischenspeicher, Zeichnen, Verdrahtung, Verlauf (Zurück-Geste) |
 | `schrift/` | Chakra Petch 400–700 (OFL, `OFL.txt`) |
@@ -52,7 +57,7 @@ Startseite am Handy.
 
 - Lesen: `git/trees/main?recursive=1` und `git/trees/lage?recursive=1` nennen alle Dateien mit Prüfsumme; geholt wird
   per `git/blobs/<sha>` nur, was sich geändert hat (Merkliste `3dmoll-shas`). Dazu `issues` (offen, erledigt) und `commits`.
-- Schreiben: nur Contents-API auf `main` (Projektdatei, `PROJEKTE.md`) und Issues.
+- Schreiben: nur Contents-API auf `main` (Projektdatei, `PROJEKTE.md`, die Menge einer Zeile in `lager/*.md`) und Issues.
 - Alles im `localStorage` beginnt mit `3dmoll-`; „Schlüssel entfernen“ löscht nach diesem Anfang.
 
 ## Prüfen
