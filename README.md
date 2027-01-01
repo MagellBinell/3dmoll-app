@@ -13,7 +13,7 @@ liest und schreibt dort direkt und hält selbst keine Daten.
 | Projekte | `PROJEKTE.md`, nächster Schritt aus `projekte/<name>.md` | live |
 | Werkzeuge, feste Läufe (Soll) | `WERKZEUGE.md` | live |
 | Maschinen, Geräte | `GERAETE.md` | live |
-| Lager (Reiter): was in welcher Box liegt und wo sie steht, mit Suche | jede Datei `lager/*.md` | live |
+| Lager (Reiter): was in welcher Box liegt und wo sie steht, mit Suche und Filter je Lagerort (Kürzel vorn im Platz, „UL R1-2“) | jede Datei `lager/*.md` | live |
 | Logbuch | die letzten 100 Commits auf `main` („`<projekt>: was passiert ist`“) | live |
 | Verkauf, Termine, Läufe (Ist) | **Sender** im Zweig `lage` von 3DMOLL: `shop.json`, `etsy.json`, `laeufe.json`, `termine.json` | so alt wie der letzte Lauf, steht immer dabei |
 

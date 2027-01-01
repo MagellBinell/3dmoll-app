@@ -724,6 +724,33 @@
     return (eintraege || []).filter((e) => ['wenig', 'leer'].includes(lagerStufe(e.menge)));
   }
 
+  /* Mehrere Lagerorte: Der Ort steht vorn im Platz, als zwei oder drei Großbuchstaben, danach ein Leerzeichen oder
+     nichts. „UL R1-2“ ist Ort UL, Stelle R1-2; „UL“ allein heißt: an diesem Ort, Regal noch offen. „R1-2“ (Buchstabe
+     und Ziffer) und „im Keller“ (klein geschrieben) haben keinen Ort. */
+  const ORT_VORN = /^([A-ZÄÖÜ]{2,3})(?:\s+(.*))?$/;
+  function lagerOrt(platz) {
+    const p = String(platz || '').trim(), m = ORT_VORN.exec(p);
+    return m ? { ort: m[1], stelle: (m[2] || '').trim() } : { ort: '', stelle: p };
+  }
+  /* Alle Orte, an denen Boxen stehen, nach dem Alphabet. */
+  function lagerOrte(eintraege) {
+    return [...new Set(lagerBoxen(eintraege).map((b) => b.ort).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
+  }
+  /* Nur die Teile der Boxen an einem Ort. ort leer: alle. ort „–“: Boxen ohne Ort. Gefiltert wird nach der Box, nicht
+     nach der einzelnen Zeile: eine Box steht an genau einem Ort. */
+  function lagerNachOrt(eintraege, ort) {
+    if (!ort) return eintraege || [];
+    const boxen = new Set(lagerBoxen(eintraege).filter((b) => (ort === '–' ? !b.ort : b.ort === ort)).map((b) => b.box));
+    return (eintraege || []).filter((e) => boxen.has(e.box));
+  }
+  /* Ein bekannter Ort, klein getippt, wird groß geschrieben: „ul r1-2“ wird „UL R1-2“, wenn es den Ort UL schon gibt.
+     Unbekanntes bleibt, wie es ist: „im Keller“ wird kein Ort. */
+  function lagerPlatzSchreibweise(platz, orte) {
+    const p = String(platz || '').trim(), m = /^([A-Za-zÄÖÜäöü]{2,3})(\s+.*)?$/.exec(p);
+    if (!m || !(orte || []).includes(m[1].toUpperCase())) return p;
+    return m[1].toUpperCase() + (m[2] || '').replace(/^\s+/, ' ').trimEnd();
+  }
+
   /* Je Box ein Eintrag, B2 vor B10. Der Platz der Box ist der, den die meisten ihrer Zeilen nennen. */
   function lagerBoxen(eintraege) {
     const nach = new Map();
@@ -732,7 +759,7 @@
       const zahl = {};
       teile.forEach((e) => { if (e.platz) zahl[e.platz] = (zahl[e.platz] || 0) + 1; });
       const platz = Object.keys(zahl).sort((a, b) => zahl[b] - zahl[a] || a.localeCompare(b))[0] || '';
-      return { box, platz, teile };
+      return { box, platz, ort: lagerOrt(platz).ort, teile };
     }).sort((a, b) => a.box.localeCompare(b.box, 'de', { numeric: true }));
   }
 
@@ -942,7 +969,8 @@
     SENDER_NAMEN, lageLesen, lageStufe, lageSammeln, lageDaten, gleicherName, terminZeit, termineAb,
     versandLage, versandZahl, knappe, gestoerteLaeufe, jetztLeiter, lageSatz, letzteMeldung,
     LAGERDATEI, LAGER_STUFEN, lagerLesen, lagerStufe, lagerKnapp, lagerBoxen, lagerSuchen, lagerMengeSetzen,
-    lagerEintrag, lagerHinzufuegen, lagerAendern, lagerEntfernen, lagerPlatzSetzen, lagerNaechsteBox, lagerNeueDatei };
+    lagerEintrag, lagerHinzufuegen, lagerAendern, lagerEntfernen, lagerPlatzSetzen, lagerNaechsteBox, lagerNeueDatei,
+    lagerOrt, lagerOrte, lagerNachOrt, lagerPlatzSchreibweise };
   if (typeof module !== 'undefined' && module.exports) module.exports = LOGIK;
   else wurzel.LOGIK = LOGIK;
 })(typeof window !== 'undefined' ? window : globalThis);
