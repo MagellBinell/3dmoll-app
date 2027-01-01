@@ -310,6 +310,7 @@ details.klapp > summary { cursor: pointer; color: var(--text-2); font-size: 14px
 .teil .mengen button:disabled { opacity: .5; }
 #lager-knapp .punkte { list-style: none; padding-left: 0; }
 #lager-neu { margin: 0 0 14px; }
+#lager-orte { margin: 10px 0 0; }
 .text-knopf { min-height: 44px; padding: 0 2px; background: none; border: 0; color: var(--akzent); font-size: 14px; font-weight: 500; cursor: pointer; }
 .text-knopf:disabled { opacity: .5; }
 .box-fuss { display: flex; flex-wrap: wrap; gap: 0 20px; margin-top: 2px; border-top: 1px solid var(--linie); }
@@ -338,11 +339,12 @@ details.klapp > summary { cursor: pointer; color: var(--text-2); font-size: 14px
 @media (max-width: 380px) { .leiste button { font-size: 10px; letter-spacing: -.02em; } .leiste button.plus { margin: 0 2px; } }
 
 /* ---------- Meldung ---------- */
-.meldung { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom)); max-width: 92vw; z-index: 7;
+.meldung { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom)); width: max-content; max-width: 92vw; z-index: 7;
            background: var(--f3); color: var(--text); border: 1px solid var(--linie-stark); padding: 11px 16px; border-radius: var(--r-knopf); font-size: 14px;
            display: flex; gap: 14px; align-items: center; box-shadow: 0 8px 28px rgba(0, 0, 0, .6); }
 .meldung.fehler { background: #35181a; border-color: var(--fehler); color: #ffe1de; }
-.meldung-knopf { font-weight: 700; background: none; border: 0; color: var(--akzent); min-height: 44px; min-width: 44px; padding: 6px 8px; margin: -6px -4px -6px 0; cursor: pointer; font-size: 14px; }
+.meldung > span { min-width: 0; overflow-wrap: anywhere; }
+.meldung-knopf { flex: none; font-weight: 700; background: none; border: 0; color: var(--akzent); min-height: 44px; min-width: 44px; padding: 6px 8px; margin: -6px -4px -6px 0; cursor: pointer; font-size: 14px; }
 
 /* ---------- Breiter als ein Handy ---------- */
 @media (min-width: 720px) {

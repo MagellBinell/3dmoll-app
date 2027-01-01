@@ -527,6 +527,46 @@ test('Lager: Teil ändern, entfernen, Platz der Box', () => {
   assert.equal(L.lagerNaechsteBox([{ box: 'P-test' }, { box: 'B7' }, { box: 'K900' }]), 'B008');
 });
 
+test('Lager: Ort vorn im Platz', () => {
+  const o = (p) => { const x = L.lagerOrt(p); return [x.ort, x.stelle]; };
+  assert.deepEqual(o('UL R1-2'), ['UL', 'R1-2']);
+  assert.deepEqual(o(' NUL   S2 links '), ['NUL', 'S2 links']);
+  assert.deepEqual(o('UL'), ['UL', ''], 'Ort allein: Regal noch offen');
+  assert.deepEqual(o('ÖL 3'), ['ÖL', '3']);
+  assert.deepEqual(o('R1-2'), ['', 'R1-2'], 'Buchstabe und Ziffer ist ein Regal, kein Ort');
+  assert.deepEqual(o('im Keller'), ['', 'im Keller'], 'klein geschrieben ist kein Ort');
+  assert.deepEqual(o('Ul R1'), ['', 'Ul R1']);
+  assert.deepEqual(o('ABCD R1'), ['', 'ABCD R1'], 'vier Buchstaben sind kein Kürzel');
+  assert.deepEqual(o('ULR1'), ['', 'ULR1']);
+  assert.deepEqual(o(''), ['', '']);
+  assert.deepEqual(o(null), ['', '']);
+
+  const teile = [
+    { box: 'B001', platz: 'UL R1-2', was: 'a' }, { box: 'B001', platz: 'UL R1-2', was: 'b' },
+    { box: 'B002', platz: 'NU R1-2', was: 'c' }, { box: 'B003', platz: '', was: 'd' }, { box: 'B004', platz: 'S1-1', was: 'e' },
+    { box: 'B005', platz: 'NU', was: 'f' }, { box: 'B006', platz: 'UL R9', was: 'g' }, { box: 'B006', platz: '', was: 'h' },
+  ];
+  assert.deepEqual(L.lagerBoxen(teile).map((b) => [b.box, b.ort]), [['B001', 'UL'], ['B002', 'NU'], ['B003', ''], ['B004', ''], ['B005', 'NU'], ['B006', 'UL']]);
+  assert.deepEqual(L.lagerOrte(teile), ['NU', 'UL']);
+  assert.deepEqual(L.lagerOrte(L.lagerLesen(lies('lager/bestand.md'))), [], 'ohne Kürzel gibt es keine Orte');
+  const was = (ort) => L.lagerNachOrt(teile, ort).map((e) => e.was).join('');
+  assert.equal(was(''), 'abcdefgh');
+  assert.equal(was('UL'), 'abgh', 'die ganze Box zählt, auch ihre Zeile ohne Platz');
+  assert.equal(was('NU'), 'cf');
+  assert.equal(was('–'), 'de', 'ohne Ort: kein Platz oder ein Platz ohne Kürzel');
+  assert.equal(was('XX'), '');
+
+  const s = (p) => L.lagerPlatzSchreibweise(p, ['UL', 'NU']);
+  assert.equal(s('ul r1-2'), 'UL r1-2', 'nur das Kürzel wird groß, der Rest bleibt');
+  assert.equal(s('Nu   S2'), 'NU S2');
+  assert.equal(s('ul'), 'UL');
+  assert.equal(s('im Keller'), 'im Keller', 'unbekanntes Kürzel bleibt');
+  assert.equal(s('R1-2'), 'R1-2');
+  assert.equal(s(' UL R1 '), 'UL R1');
+  assert.equal(L.lagerPlatzSchreibweise('ul r1', []), 'ul r1');
+  assert.equal(L.lagerPlatzSchreibweise(null, ['UL']), '');
+});
+
 test('Installierbar: Manifest und Service Worker nennen nur vorhandene Dateien, Symbole stimmen', () => {
   const wurzel = (n) => new URL('../' + n, import.meta.url);
   const manifest = JSON.parse(readFileSync(wurzel('manifest.webmanifest'), 'utf8'));

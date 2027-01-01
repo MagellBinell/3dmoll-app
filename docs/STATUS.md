@@ -2,7 +2,12 @@
 
 ## Aktuell
 
-- **Stand:** Fassung 10: im Lager selbst eintragen (Daniel 2027-01-01: „Ich brauche in der App die Möglichkeit selbst noch
+- **Stand:** Fassung 11: Filter je Lagerort (Daniel 2027-01-01: zweites Lager an einem anderen Ort, „Ja“ zum Filter). Der
+  Ort steht vorn im Platz als zwei oder drei Großbuchstaben („UL R1-2“). Sobald eine Box so ein Kürzel trägt, stehen
+  über der Liste Knöpfe: Alle, je Ort einer, „ohne Ort“. Die Wahl bleibt über den Neustart. Eine neue Box bekommt den
+  gefilterten Ort vorgegeben. Ein bekannter Ort wird beim Speichern groß geschrieben. Dazu: die Meldung mit
+  „Rückgängig“ quetschte auf schmalen Handys ihren Knopf über den Rand, behoben.
+  Davor Fassung 10: im Lager selbst eintragen (Daniel 2027-01-01: „Ich brauche in der App die Möglichkeit selbst noch
   Dinge hinzuzufügen etc.“). „Teil hinzufügen“ oben und „+ Teil in B001“ in jeder Box öffnen ein Formular (Was,
   Kenndaten, Box, Menge, Platz der Box, Zone, Für, Notiz), „Speichern und noch eins“ für mehrere Teile hintereinander.
   „Ändern“ an jedem Teil öffnet dasselbe Formular vorbelegt, dort auch „Entfernen“. „Platz eintragen“ an der Box setzt
@@ -38,6 +43,7 @@
 
 | Datum | Was |
 | --- | --- |
+| 2027-01-01 | Fassung 11: Filter je Lagerort (Kürzel vorn im Platz); Meldung mit „Rückgängig“ auf schmalen Handys berichtigt |
 | 2027-01-01 | Fassung 10: im Lager selbst Teile hinzufügen, ändern, entfernen und den Platz einer Box setzen |
 | 2026-12-31 | Fassung 9: Reiter „Lager“ mit Suche, Ansicht je Box und Menge zum Antippen; Zeile „Lager“ in der Werkstatt; sechs Felder in der Leiste |
 | 2026-12-29 | Fassung 8: neues App-Symbol passend zur Zentrale, dazu eine randlose Fassung für Android. Bau mit `werkzeuge/symbol.py`. Nachgezogen: Prüfsumme hinter jeder Symbol-Adresse, weil Chrome (seit 144) eine Symbol-Adresse als unveränderlich behandelt. Ein installiertes Symbol tauscht Chrome frühestens beim nächsten Prüfen (höchstens einmal in 24 Stunden, beim Öffnen) und erst, wenn die App zu ist, das Handy lädt und im WLAN ist; bei deutlich anderem Bild fragt es vorher |

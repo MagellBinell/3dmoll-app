@@ -43,6 +43,10 @@ Startseite am Handy.
   senkrechter Strich, eine Zeile). „Rückgängig“ schreibt den Text von vorher zurück, aber nur, wenn die Datei noch so
   dasteht, wie die App sie hinterlassen hat. Die echte Lagerliste gehört nicht in dieses Repo: `tests/fixtures/lager/`
   ist erfunden. „Wenig oder leer“ ist keine Stufe von „Jetzt dran“.
+- **Lagerorte** (seit Fassung 11): Der Ort steht vorn im Platz, als zwei oder drei Großbuchstaben, danach ein Leerzeichen oder
+  nichts („UL R1-2“, „UL“). Kein eigenes Feld, keine eigene Spalte: `lagerOrt` liest ihn aus dem Platz, `lagerOrte` und
+  `lagerNachOrt` machen daraus den Filter über den Boxen. Gefiltert wird nach der Box. Ein bekannter Ort wird beim Speichern
+  groß geschrieben (`lagerPlatzSchreibweise`), Unbekanntes bleibt, wie es getippt wurde. Die Wahl steht in `3dmoll-lager-ort`.
 - Die Leiste unten hat sechs Felder. Ein siebtes passt bei 360 px nicht mehr (Test „jedes Wort passt in sein Feld“).
 - Neuer Stand der App: `STAND` in `sw.js` hochzählen, neue Dateien dort in `DATEIEN` eintragen, sonst hängt das Handy am alten.
 
@@ -51,7 +55,7 @@ Startseite am Handy.
 | Datei | Inhalt |
 | --- | --- |
 | `index.html`, `app.css` | Oberfläche (mobil zuerst, nur dunkel): Zentrale, Bereich, Aufgaben, Projekte, Lager, Werkzeuge, Neu, Einstellungen |
-| `logik.js` | Alles ohne Browser Testbare: `PROJEKTE.md`, Projektdateien, `WERKZEUGE.md`, `GERAETE.md` lesen und ändern, Zeitpläne der Läufe, Lage (`lageLesen`, `lageStufe`), Bereiche, Logbuch, `jetztLeiter`, Lager lesen (`lagerLesen`, `lagerSuchen`, `lagerBoxen`) und ändern (`lagerEintrag`, `lagerHinzufuegen`, `lagerAendern`, `lagerEntfernen`, `lagerPlatzSetzen`, `lagerMengeSetzen`) |
+| `logik.js` | Alles ohne Browser Testbare: `PROJEKTE.md`, Projektdateien, `WERKZEUGE.md`, `GERAETE.md` lesen und ändern, Zeitpläne der Läufe, Lage (`lageLesen`, `lageStufe`), Bereiche, Logbuch, `jetztLeiter`, Lager lesen (`lagerLesen`, `lagerSuchen`, `lagerBoxen`, Orte: `lagerOrt`, `lagerOrte`, `lagerNachOrt`) und ändern (`lagerEintrag`, `lagerHinzufuegen`, `lagerAendern`, `lagerEntfernen`, `lagerPlatzSetzen`, `lagerMengeSetzen`) |
 | `zeichen.js` | Zeichen als feste Inline-SVGs |
 | `app.js` | GitHub-Zugriffe, Zwischenspeicher, Zeichnen, Verdrahtung, Verlauf (Zurück-Geste) |
 | `schrift/` | Chakra Petch 400–700 (OFL, `OFL.txt`) |
