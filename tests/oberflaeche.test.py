@@ -289,6 +289,134 @@ with sync_playwright() as p:
     pruef("Zeile Lager in der Werkstatt führt in den Reiter", s.is_visible("#ansicht-lager"))
     s.go_back()
     pruef("Zurück-Geste aus dem Lager führt zur Zentrale", s.is_visible("#ansicht-zentrale"))
+
+    # ------------------------------------------------------------ Lager: selbst hinzufügen, ändern, entfernen, Platz
+    lager = lambda: n.dateien["lager/bestand.md"]
+    feld = lambda k: s.input_value("#lt-" + k)
+    def fuelle(**werte):
+        for k, v in werte.items(): s.fill("#lt-" + k, v)
+    def fertig(text):
+        s.wait_for_function("(t) => { const m = document.querySelector('#meldung'); return !m.hidden && m.textContent.includes(t); }", arg=text)
+        s.wait_for_function("!document.querySelector('#lt-speichern').disabled")
+    s.click(".leiste button[data-ansicht='lager']")
+    s.click("#lager-neu")
+    pruef("Lager: „Teil hinzufügen“ öffnet das Formular", s.is_visible("#ansicht-lagerteil") and s.inner_text("#lt-titel") == "Teil hinzufügen"
+          and s.is_visible("#lt-weiter") and not s.is_visible("#lt-entfernen") and feld("menge") == "1" and feld("box") == "")
+    pruef("Formular: Leiste bleibt beim Lager", s.get_attribute(".leiste button[data-ansicht='lager']", "aria-current") == "page")
+    pruef("Formular: nennt die nächste freie Box und schlägt Boxen vor", "Nächste freie Box: B011" in s.inner_text("#lt-hinweis")
+          and s.locator("#lt-boxen option").evaluate_all("l => l.map(o => o.value)") == ["B001", "B002", "B010", "B011"])
+    ab = len(n.anfragen)
+    s.click("#lt-speichern")
+    s.wait_for_selector(".meldung.fehler")
+    pruef("Formular: ohne Namen wird nichts geschrieben", "Name fehlt" in s.inner_text("#meldung") and len(n.anfragen) == ab and s.is_visible("#ansicht-lagerteil"), s.inner_text("#meldung"))
+    fuelle(was="Testdraht", kenndaten="1,5 mm²", box="b1", menge="5", zone="Elektro")
+    pruef("Formular: die Box bringt ihren Platz mit", feld("platz") == "R1-2", feld("platz"))
+    s.press("#lt-box", "Tab")
+    pruef("Formular: „b1“ wird beim Verlassen des Felds „B001“", feld("box") == "B001", feld("box"))
+    s.click("#lt-speichern"); fertig("Testdraht in B001 eingetragen.")
+    zeilen = lager().splitlines()
+    nr = next(i for i, z in enumerate(zeilen) if "Testdraht" in z)
+    pruef("Hinzufügen: eine neue Zeile bei ihrer Box, sonst nichts", zeilen[nr] == "| B001 | R1-2 | Elektro | Testdraht | 1,5 mm² | 5 | – | 2026-11-10 | – |"
+          and zeilen[:nr] + zeilen[nr + 1:] == LAGER.splitlines() and "Testzange" in zeilen[nr - 1], zeilen[nr])
+    pruef("Hinzufügen: Eintrag fürs Logbuch", n.geschrieben.get("lager/bestand.md") == "lager: Testdraht in B001 aufgenommen (App)", n.geschrieben)
+    pruef("Hinzufügen: zurück im Lager, das Teil steht offen da", s.is_visible("#ansicht-lager") and s.inner_text("#lager-stand") == "3 Boxen · 7 Teile · 1 ohne Platz"
+          and s.locator("#lager-boxen .teil[open]").filter(has_text="Testdraht").locator(".chip").inner_text() == "5 Stück")
+    s.click(".meldung-knopf"); fertig("Zurückgenommen.")
+    pruef("Hinzufügen: Rückgängig stellt die Datei wieder her", lager() == LAGER and s.inner_text("#lager-stand") == "3 Boxen · 6 Teile · 1 ohne Platz"
+          and n.geschrieben.get("lager/bestand.md") == "lager: letzte Änderung zurückgenommen (App)")
+
+    # Aus der Box heraus, mehrere nacheinander, und ein Platz für die ganze Box
+    s.locator("#lager-boxen .box[data-box='B002'] .teil-neu").click()
+    pruef("„+ Teil in B002“ gibt die Box vor", feld("box") == "B002" and feld("platz") == "" and s.inner_text("#lager-boxen .box[data-box='B002'] .teil-neu") == "+ Teil in B002")
+    fuelle(was="Testmuffe", kenndaten="3/4 Zoll")
+    s.click("#lt-weiter"); fertig("Testmuffe in B002 eingetragen.")
+    pruef("„Speichern und noch eins“ bleibt im Formular, Box bleibt, Name ist leer", s.is_visible("#ansicht-lagerteil") and feld("box") == "B002" and feld("was") == "" and feld("kenndaten") == "" and feld("menge") == "1")
+    fuelle(was="Testnippel", platz="R2-1", menge="wenig")
+    s.click("#lt-speichern"); fertig("Testnippel in B002 eingetragen.")
+    b2 = [z for z in lager().splitlines() if z.startswith("| B002")]
+    pruef("Platz im Formular gilt für die ganze Box", b2 == ["| B002 | R2-1 | Sanitär | Testwinkel | 1/2 Zoll, Messing | wenig | zaehlanlage | 2026-11-03 | – |", "| B002 | R2-1 | Verbrauch | Testspray | 400 ml | leer | – | 2026-11-03 | – |",
+          "| B002 | R2-1 | – | Testmuffe | 3/4 Zoll | 1 | – | 2026-11-10 | – |", "| B002 | R2-1 | – | Testnippel | – | wenig | – | 2026-11-10 | – |"], b2)
+    pruef("Box zeigt den neuen Platz, knappes Teil steht in der Nachkaufliste", eins(s.inner_text("#lager-boxen .box[data-box='B002'] > summary")) == "B002 R2-1 4" and s.inner_text("#lager-knapp-zahl") == "3"
+          and s.inner_text("#lager-stand") == "3 Boxen · 8 Teile", s.inner_text("#lager-stand"))
+    s.click("#lager-neu")
+    pruef("nächstes Teil: die zuletzt benutzte Box ist vorgegeben", feld("box") == "B002" and feld("platz") == "R2-1")
+    fuelle(box="B011", was="Testrohr")
+    pruef("neue Box: kein Platz vorgegeben", feld("platz") == "")
+    fuelle(platz="R3-1")
+    s.click("#lt-speichern"); fertig("Testrohr in B011 eingetragen.")
+    pruef("neue Box steht am Ende der Liste und in der Reihe", lager().splitlines()[-1] == "| B011 | R3-1 | – | Testrohr | – | 1 | – | 2026-11-10 | – |"
+          and [eins(t) for t in s.locator("#lager-boxen .box > summary").all_inner_texts()] == ["B001 R1-2 3", "B002 R2-1 4", "B010 S1-1 1", "B011 R3-1 1"])
+
+    # Ändern
+    stand = lager()
+    def aendern(name):   # das Teil aufklappen, falls es zu ist, dann „Ändern“
+        t = s.locator("#lager-boxen .teil").filter(has_text=name)
+        if t.get_attribute("open") is None: t.locator("summary").click()
+        t.locator(".aendern").click()
+    aendern("Testzange")
+    pruef("Ändern: Formular ist vorbelegt", s.inner_text("#lt-titel") == "Teil ändern" and [feld(k) for k in ("was", "kenndaten", "box", "platz", "menge", "zone", "fuer", "notiz")]
+          == ["Testzange", "klein", "B001", "R1-2", "1", "Werkzeug", "", "Marke nicht lesbar"] and s.is_visible("#lt-entfernen") and not s.is_visible("#lt-weiter")
+          and "nicht sicher erkannt" in s.inner_text("#lt-hinweis"), [feld(k) for k in ("was", "kenndaten", "box", "platz", "menge", "zone", "fuer", "notiz")])
+    fuelle(kenndaten="klein, Marke Y", notiz="Marke stand innen")
+    s.click("#lt-speichern"); fertig("Testzange geändert.")
+    anders = [z for z in lager().splitlines() if z not in stand.splitlines()]
+    pruef("Ändern: genau diese Zeile, mit heutigem Tag und ohne „?“", anders == ["| B001 | R1-2 | Werkzeug | Testzange | klein, Marke Y | 1 | – | 2026-11-10 | Marke stand innen |"]
+          and len(lager().splitlines()) == len(stand.splitlines()) and n.geschrieben.get("lager/bestand.md") == "lager: Testzange in B001 geändert (App)", anders)
+    zange = eins(s.locator("#lager-boxen .teil[open]").filter(has_text="Testzange").inner_text())
+    pruef("Ändern: Anzeige zieht nach, das Teil gilt als geprüft", s.is_visible("#ansicht-lager") and "Notiz: Marke stand innen" in zange and "Nicht sicher" not in zange and "klein, Marke Y" in zange, zange)
+    s.click(".meldung-knopf"); fertig("Zurückgenommen.")
+    pruef("Ändern: Rückgängig stellt die Datei wieder her", lager() == stand)
+
+    # Entfernen
+    aendern("Testspray")
+    s.click("#lt-entfernen"); fertig("Testspray entfernt.")
+    pruef("Entfernen: genau diese Zeile fehlt", lager() == stand.replace("| B002 | R2-1 | Verbrauch | Testspray | 400 ml | leer | – | 2026-11-03 | – |\n", "")
+          and n.geschrieben.get("lager/bestand.md") == "lager: Testspray aus B002 entfernt (App)" and s.is_visible("#ansicht-lager") and "Testspray" not in s.inner_text("#lager-boxen"))
+    s.click(".meldung-knopf"); fertig("Zurückgenommen.")
+    pruef("Entfernen: Rückgängig stellt die Datei wieder her", lager() == stand and "Testspray" in s.inner_text("#lager-boxen"))
+
+    # Platz einer Box
+    b10 = "#lager-boxen .box[data-box='B010']"
+    s.locator(b10 + " .platz-aendern").click()
+    pruef("Platz: Feld steht in der Box, vorbelegt und im Fokus", s.input_value("#lager-platz-feld") == "S1-1" and s.evaluate("document.activeElement.id") == "lager-platz-feld"
+          and s.locator("#lager-platz-feld").count() == 1)
+    s.fill("#lager-platz-feld", "S2-2")
+    s.evaluate("zeichneLager()")
+    pruef("Platz: Neuzeichnen verliert weder Text noch Fokus", s.input_value("#lager-platz-feld") == "S2-2" and s.evaluate("document.activeElement.id") == "lager-platz-feld")
+    s.press("#lager-platz-feld", "Enter"); fertig("B010: Platz S2-2")
+    pruef("Platz: nur die Zelle Platz dieser Box", lager() == stand.replace("| B010 | S1-1 |", "| B010 | S2-2 |") and n.geschrieben.get("lager/bestand.md") == "lager: B010 steht jetzt auf S2-2 (App)"
+          and eins(s.inner_text(b10 + " > summary")) == "B010 S2-2 1" and s.locator("#lager-platz-feld").count() == 0)
+    s.click(".meldung-knopf"); fertig("Zurückgenommen.")
+    pruef("Platz: Rückgängig stellt die Datei wieder her", lager() == stand)
+    s.locator(b10 + " .platz-aendern").click(); s.fill("#lager-platz-feld", "Irgendwo")
+    s.locator(b10 + " .platz-form .knopf.zweit").click()
+    pruef("Platz: Abbrechen schreibt nichts", s.locator("#lager-platz-feld").count() == 0 and lager() == stand and eins(s.inner_text(b10 + " > summary")) == "B010 S1-1 1")
+
+    # Rückgängig verweigert sich, wenn die Datei inzwischen anders aussieht
+    s.locator(b10 + " .platz-aendern").click(); s.fill("#lager-platz-feld", "S3-3"); s.press("#lager-platz-feld", "Enter"); fertig("B010: Platz S3-3")
+    n.dateien["lager/bestand.md"] += "| B012 | – | – | Von Claude eingetragen | – | 1 | – | 2026-11-10 | – |\n"
+    fremd = lager()
+    s.click(".meldung-knopf"); s.wait_for_selector(".meldung.fehler")
+    pruef("Rückgängig überschreibt keine fremde Änderung", "inzwischen geändert" in s.inner_text("#meldung") and lager() == fremd, s.inner_text("#meldung"))
+    s.wait_for_function("!document.querySelector('#lt-speichern').disabled")
+
+    # Eingaben mit Strich und Markup landen als Text in genau einer Zelle
+    s.click("#lager-neu")
+    fuelle(box="B001", was="Test|teil <img src=x onerror=window.boese=1>", kenndaten="`a` | b", notiz="? eine\nZeile")
+    s.click("#lt-speichern"); fertig("eingetragen.")
+    zeile = next(z for z in lager().splitlines() if "Test/teil" in z)
+    pruef("Eingabe mit Strich, Markup und Umbruch: eine Zeile, eine Zelle je Feld", zeile == "| B001 | R1-2 | – | Test/teil <img src=x onerror=window.boese=1> | a / b | 1 | – | 2026-11-10 | eine Zeile |", zeile)
+    pruef("Eingabe mit Markup steht als Text da", s.locator("#lager-boxen img").count() == 0 and s.evaluate("window.boese") is None and "Test/teil <img" in s.inner_text("#lager-boxen"))
+    s.screenshot(path="/tmp/app-lager-bearbeitet.png", full_page=True)
+
+    # Zurück-Geste aus dem Formular
+    s.click("#lager-neu"); s.fill("#lt-was", "nicht gespeichert")
+    s.go_back()
+    pruef("Zurück-Geste aus dem Formular führt ins Lager, ohne zu schreiben", s.is_visible("#ansicht-lager") and "nicht gespeichert" not in lager())
+    s.click("#lager-neu"); s.screenshot(path="/tmp/app-lagerteil.png", full_page=True)
+    pruef("Formular passt in 390 px", passt_in_die_breite(s))
+    s.click("#lt-zurueck")
+    pruef("„‹ Lager“ führt zurück", s.is_visible("#ansicht-lager"))
     pruef("keine Skriptfehler (mit Sendern)", not js_fehler, js_fehler)
     pruef("nur api.github.com gefragt", all(p.startswith("/repos/MagellBinell/3DMOLL") for _, p in n.anfragen) and not fremde, fremde)
     s.context.close()
@@ -338,6 +466,12 @@ with sync_playwright() as p:
     s.wait_for_function("document.querySelectorAll('#lager-boxen .teil[open] .mengen button:disabled').length === 0")
     pruef("ohne Netz: Menge bleibt, Meldung sagt warum", "Keine Verbindung" in s.inner_text("#meldung") and s.locator("#lager-boxen .teil[open] .chip").inner_text() == "leer"
           and s.locator("#lager-boxen .teil[open] .mengen button:disabled").count() == 0, s.inner_text("#meldung"))
+    s.evaluate("document.querySelector('#meldung').hidden = true")
+    s.click("#lager-neu"); s.fill("#lt-was", "Ohne Netz"); s.fill("#lt-box", "B001")
+    s.click("#lt-speichern"); s.wait_for_selector(".meldung.fehler")
+    s.wait_for_function("!document.querySelector('#lt-speichern').disabled")
+    pruef("ohne Netz: Formular bleibt mit den Eingaben stehen", "Keine Verbindung" in s.inner_text("#meldung") and s.is_visible("#ansicht-lagerteil")
+          and s.input_value("#lt-was") == "Ohne Netz" and s.input_value("#lt-box") == "B001", s.inner_text("#meldung"))
     s.click(".leiste button[data-ansicht='zentrale']")
     n.aus = False
 
@@ -402,6 +536,25 @@ with sync_playwright() as p:
           and s.locator("a[href^='javascript']").count() == 0 and boese in s.inner_text("#aufgaben-liste") and passt_in_die_breite(s) and not js_fehler, js_fehler)
     s.context.close()
 
+    # ------------------------------------------------------------ Lager ohne Liste: das erste Teil legt sie an
+    dateien, issues, lage, commits, geschlossene = daten()
+    del dateien["lager/bestand.md"]
+    n = Nachbau(dateien, issues, lage, commits, geschlossene)
+    s, js_fehler = seite(b, n, adr)
+    anmelden(s)
+    pruef("ohne Lagerliste: Werkstatt hat keine Zeile Lager", "Lager" not in s.inner_text(".kachel[data-kachel='werkstatt']"))
+    s.click(".leiste button[data-ansicht='lager']")
+    pruef("ohne Lagerliste: ruhiger Satz und der Knopf zum Eintragen", s.inner_text("#lager-leer") == "Noch nichts aufgenommen." and s.is_visible("#lager-neu") and s.inner_text("#lager-stand") == "")
+    s.click("#lager-neu")
+    pruef("ohne Lagerliste: erste Box ist B001", "Nächste freie Box: B001" in s.inner_text("#lt-hinweis"))
+    s.fill("#lt-was", "Erstes Teil"); s.fill("#lt-box", "b1"); s.fill("#lt-platz", "R1-1")
+    s.click("#lt-speichern"); s.wait_for_selector("#lager-boxen .box")
+    neu = n.dateien.get("lager/bestand.md", "")
+    pruef("ohne Lagerliste: die Datei entsteht mit Kopf und der einen Zeile", neu.startswith("# Lagerbestand\n") and "| Box | Platz | Zone | Was | Kenndaten | Menge | Für | Gesehen | Notiz |" in neu
+          and neu.endswith("| B001 | R1-1 | – | Erstes Teil | – | 1 | – | 2026-11-10 | – |\n") and n.geschrieben.get("lager/bestand.md") == "lager: Erstes Teil in B001 aufgenommen (App)", neu)
+    pruef("ohne Lagerliste: danach steht die Box da", s.inner_text("#lager-stand") == "1 Box · 1 Teil" and not js_fehler, (s.inner_text("#lager-stand"), js_fehler))
+    s.context.close()
+
     # ------------------------------------------------------------ Breiten und großer Bildschirm
     for breite in (360, 412, 1280):
         dateien, issues, lage, commits, geschlossene = daten()
@@ -427,6 +580,12 @@ with sync_playwright() as p:
         })""")
         pruef(f"Leiste mit sechs Feldern: jedes Wort passt in sein Feld bei {breite} px", len(leiste) == 6 and all(w + 2 <= c for w, c in leiste), (leiste, schrift))
         s.screenshot(path=f"/tmp/app-lager-{breite}.png")
+        s.locator("#lager-boxen .box[data-box='B001'] .platz-aendern").click(); ok = ok and passt_in_die_breite(s)
+        s.screenshot(path=f"/tmp/app-lager-platz-{breite}.png")
+        s.locator("#lager-boxen .platz-form .knopf.zweit").click()
+        s.locator("#lager-boxen .teil[open] .aendern").first.click(); ok = ok and passt_in_die_breite(s)
+        s.screenshot(path=f"/tmp/app-lagerteil-{breite}.png", full_page=True)
+        s.click("#lt-zurueck")
         pruef(f"passt in {breite} px", ok and not js_fehler, js_fehler)
         if breite == 1280: s.screenshot(path="/tmp/app-zentrale-breit.png", full_page=True)
         s.context.close()

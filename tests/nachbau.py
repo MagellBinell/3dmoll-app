@@ -80,7 +80,10 @@ class Nachbau:
                 return r.fulfill(json={"content": b64(t), "sha": sha(t)})
             if m == "PUT":
                 b = json.loads(r.request.post_data)
-                assert b["sha"] == sha(self.dateien[p]), "falsche sha"
+                if p in self.dateien:
+                    assert b["sha"] == sha(self.dateien[p]), "falsche sha"
+                else:
+                    assert "sha" not in b, "eine neue Datei hat noch keine sha"
                 assert b.get("branch") == "main", "die App schreibt nur auf main"
                 self.dateien[p] = base64.b64decode(b["content"]).decode(); self.geschrieben[p] = b["message"]
                 return r.fulfill(json={"content": {"sha": sha(self.dateien[p])}})

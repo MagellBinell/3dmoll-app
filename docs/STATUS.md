@@ -2,7 +2,13 @@
 
 ## Aktuell
 
-- **Stand:** Fassung 9: Reiter „Lager“ (Daniel 2026-12-31: „Kannst du das in meiner App hinzufügen“). Liest jede Datei
+- **Stand:** Fassung 10: im Lager selbst eintragen (Daniel 2027-01-01: „Ich brauche in der App die Möglichkeit selbst noch
+  Dinge hinzuzufügen etc.“). „Teil hinzufügen“ oben und „+ Teil in B001“ in jeder Box öffnen ein Formular (Was,
+  Kenndaten, Box, Menge, Platz der Box, Zone, Für, Notiz), „Speichern und noch eins“ für mehrere Teile hintereinander.
+  „Ändern“ an jedem Teil öffnet dasselbe Formular vorbelegt, dort auch „Entfernen“. „Platz eintragen“ an der Box setzt
+  den Platz für alle ihre Teile. Die nächste freie Box wird vorgeschlagen, „b3“ wird „B003“. Alles mit „Rückgängig“.
+  Gibt es noch keine Lagerliste, legt das erste Teil `lager/bestand.md` an.
+  Davor Fassung 9: Reiter „Lager“ (Daniel 2026-12-31: „Kannst du das in meiner App hinzufügen“). Liest jede Datei
   `lager/*.md` aus 3DMOLL: Boxen der Reihe nach mit Platz und Zahl, Suche über alle Felder („c20“ findet „C 20“),
   je Teil Platz, Zone, Notiz (was auf dem Foto nicht sicher war, steht dabei), zuletzt gesehen. Menge mit einem Tipp
   auf viel, einige, wenig, leer, samt „Rückgängig“: geschrieben wird genau diese Zelle. „Wenig oder leer“ steht oben
@@ -18,8 +24,8 @@
   Sender `laeufe` frisch ist, sonst „Nichts gemeldet“ mit dem Alter der letzten Meldung. Ein Lauf ist nur grün, wenn
   der Sender ihn gesehen hat; was nur in `WERKZEUGE.md` steht, heißt „laut Liste“. Ohne Sender `versand` steht
   „Shopify: kein Versand offen“, nie „kein Versand offen“. Lädt nur ein Teil, bleibt der Stand alt und das Band sagt es.
-- **Offen:** Auf dem echten Handy noch nicht gesehen, auch der Reiter „Lager“ nicht; die Menge ist gegen das echte GitHub
-  noch nicht geschrieben worden (nur gegen die nachgebaute API). Gegen das echte GitHub nicht geklickt (nur die Lesewege
+- **Offen:** Auf dem echten Handy noch nicht gesehen, auch der Reiter „Lager“ nicht; ins echte GitHub hat das Lager noch
+  nicht geschrieben (Menge, Hinzufügen, Ändern, Entfernen, Platz: alles nur gegen die nachgebaute API geprüft). Gegen das echte GitHub nicht geklickt (nur die Lesewege
   `git/trees`, `git/blobs`, `commits` mit `gh api` gegen 3DMOLL geprüft).
 - **Bekannte Lücken:** Zeitpläne mit verschiedenen Uhrzeiten je Tag („Di 08:00 und Fr 16:00“) liest `laufPlanLesen`
   nicht, der Lauf steht dann ohne nächsten Termin. Scheitert eine einzelne Projektdatei, fehlt der Hinweis, welche.
@@ -32,6 +38,7 @@
 
 | Datum | Was |
 | --- | --- |
+| 2027-01-01 | Fassung 10: im Lager selbst Teile hinzufügen, ändern, entfernen und den Platz einer Box setzen |
 | 2026-12-31 | Fassung 9: Reiter „Lager“ mit Suche, Ansicht je Box und Menge zum Antippen; Zeile „Lager“ in der Werkstatt; sechs Felder in der Leiste |
 | 2026-12-29 | Fassung 8: neues App-Symbol passend zur Zentrale, dazu eine randlose Fassung für Android. Bau mit `werkzeuge/symbol.py`. Nachgezogen: Prüfsumme hinter jeder Symbol-Adresse, weil Chrome (seit 144) eine Symbol-Adresse als unveränderlich behandelt. Ein installiertes Symbol tauscht Chrome frühestens beim nächsten Prüfen (höchstens einmal in 24 Stunden, beim Öffnen) und erst, wenn die App zu ist, das Handy lädt und im WLAN ist; bei deutlich anderem Bild fragt es vorher |
 | 2026-12-29 | Fassung 7: Kommandozentrale. Entwurf mit drei Agenten (Datenfluss, Optik, Daniels Sicht), unabhängige Prüfung vor dem Merge |

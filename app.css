@@ -309,6 +309,19 @@ details.klapp > summary { cursor: pointer; color: var(--text-2); font-size: 14px
 .teil .mengen button { min-height: 40px; padding: 0 13px; }
 .teil .mengen button:disabled { opacity: .5; }
 #lager-knapp .punkte { list-style: none; padding-left: 0; }
+#lager-neu { margin: 0 0 14px; }
+.text-knopf { min-height: 44px; padding: 0 2px; background: none; border: 0; color: var(--akzent); font-size: 14px; font-weight: 500; cursor: pointer; }
+.text-knopf:disabled { opacity: .5; }
+.box-fuss { display: flex; flex-wrap: wrap; gap: 0 20px; margin-top: 2px; border-top: 1px solid var(--linie); }
+.platz-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; padding: 10px 0 6px; border-top: 1px solid var(--linie); }
+.platz-form .platz-titel { flex: 1 1 100%; color: var(--text-2); font-size: 13px; }
+.platz-form .feld { flex: 1 1 100%; min-width: 0; }
+.platz-form .knopf { margin-top: 0; min-height: 46px; padding: 0 16px; }
+.feldzeile { display: block; margin: 12px 0; color: var(--text-2); font-size: 13px; }
+.feldzeile .feld { display: block; margin-top: 4px; }
+.zwei { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin: 12px 0; }
+.zwei .feldzeile { margin: 0; }
+#ansicht-lagerteil .knopfreihe { margin-top: 6px; }
 
 /* ---------- Leiste unten ---------- */
 .leiste { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; align-items: stretch; justify-content: center; background: var(--raum);
