@@ -34,8 +34,8 @@ SolarSketch), 6 der Rest. In 4 bis 6 zuerst das zuletzt bewegte Projekt. „Nich
 
 - Aufgabe abhaken (schließt das Issue, mit „Rückgängig“), Aufgabe für dich oder Auftrag an Claude anlegen.
 - Status und nächsten Schritt eines Projekts; die App schreibt dann `PROJEKTE.md` und die Projektdatei zusammen.
-- Im Lager die Menge eines Teils (viel, einige, wenig, leer), mit „Rückgängig“. Geändert wird nur diese eine Zelle der
-  Lagerliste. Neue Teile, Boxen und Plätze trägt Claude im Repo ein, nicht die App.
+- Im Lager: Teil hinzufügen, ändern und entfernen, den Platz einer Box setzen, die Menge antippen (viel, einige, wenig,
+  leer). Alles mit „Rückgängig“. Die App fasst dabei nur die betroffenen Zeilen der Lagerliste an.
 - Sonst nichts. In den Zweig `lage` schreibt die App nie.
 
 ## Datenschutz und Sicherheit

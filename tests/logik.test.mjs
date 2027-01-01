@@ -426,6 +426,107 @@ test('Lager: Menge setzen ändert nur diese eine Zelle', () => {
   assert.ok(z.includes('| B003 | – | Verbrauch | Testspray | 400 ml | 5 |') && z.includes('| B002 | – | Verbrauch | Testspray | 400 ml | wenig |'));
 });
 
+// Welche Zeilen sich zwischen zwei Fassungen unterscheiden (gleiche Zeilenzahl vorausgesetzt).
+const andereZeilen = (a, b) => { const x = a.split('\n'), y = b.split('\n'); assert.equal(x.length, y.length); return x.map((z, i) => (z === y[i] ? null : i)).filter((i) => i !== null); };
+
+test('Lager: Eingaben aus dem Formular säubern', () => {
+  assert.deepEqual(L.lagerEintrag({ box: ' b3 ', was: '  Kabel|binder\n schwarz ', kenndaten: '`200 mm`, **4,8**', menge: '-', notiz: '? nur so', platz: 'r2-3', zone: 'Elektro', fuer: '' }),
+    { box: 'B003', platz: 'r2-3', zone: 'Elektro', was: 'Kabel/binder schwarz', kenndaten: '200 mm, 4,8', menge: '', fuer: '', notiz: 'nur so' });
+  assert.equal(L.lagerEintrag({ box: 'P-zaehlanlage', was: 'x' }).box, 'P-zaehlanlage', 'andere Namen bleiben, wie sie sind');
+  assert.equal(L.lagerEintrag({ box: 'k 12', was: 'x' }).box, 'K012');
+  assert.equal(L.lagerEintrag({ box: 'B1', was: 'x'.repeat(500) }).was.length, 120);
+  assert.throws(() => L.lagerEintrag({ box: 'B001', was: '  ' }), /Name fehlt/);
+  assert.throws(() => L.lagerEintrag({ box: '–', was: 'x' }), /Box fehlt/);
+  assert.throws(() => L.lagerEintrag(null), /Name fehlt/);
+});
+
+test('Lager: Teil hinzufügen', () => {
+  const md = lies('lager/bestand.md');
+  // In eine Box mit Platz: hinter ihre letzte Zeile, der Platz kommt von der Box, sonst ändert sich nichts.
+  const a = L.lagerHinzufuegen(md, { box: 'b1', was: 'Testdraht', kenndaten: '1,5 mm²', menge: '5', zone: 'Elektro' }, '2026-11-10');
+  const za = a.split('\n'), zm = md.split('\n');
+  assert.equal(za.length, zm.length + 1);
+  const nr = za.findIndex((z) => z.includes('Testdraht'));
+  assert.equal(za[nr], '| B001 | R1-2 | Elektro | Testdraht | 1,5 mm² | 5 | – | 2026-11-10 | – |');
+  assert.ok(za[nr - 1].includes('Testzange') && za[nr + 1].includes('Testwinkel'), 'steht bei seiner Box');
+  assert.deepEqual([...za.slice(0, nr), ...za.slice(nr + 1)], zm, 'alle anderen Zeilen unverändert');
+  const gelesen = L.lagerLesen(a).find((e) => e.was === 'Testdraht');
+  assert.deepEqual([gelesen.box, gelesen.platz, gelesen.menge, gelesen.gesehen, gelesen.unsicher], ['B001', 'R1-2', '5', '2026-11-10', false]);
+  // Neue Box: ans Ende der Tabelle.
+  const b = L.lagerHinzufuegen(md, { box: 'B011', was: 'Testrohr', platz: 'R3-1' }, '2026-11-10').split('\n');
+  assert.equal(b[b.findIndex((z) => z.includes('Testplatine')) + 1], '| B011 | R3-1 | – | Testrohr | – | – | – | 2026-11-10 | – |');
+  // Platz für eine Box ohne Platz: die ganze Box bekommt ihn, nur in der Zelle Platz.
+  const c = L.lagerHinzufuegen(md, { box: 'B002', was: 'Testmuffe', platz: 'R2-1', menge: '1' }, '2026-11-10');
+  assert.deepEqual(L.lagerLesen(c).filter((e) => e.box === 'B002').map((e) => [e.was, e.platz]), [['Testwinkel', 'R2-1'], ['Testspray', 'R2-1'], ['Testmuffe', 'R2-1']]);
+  assert.ok(c.includes('| B002 | R2-1 | Sanitär | Testwinkel | 1/2 Zoll, Messing | wenig | zaehlanlage | 2026-11-03 | – |'));
+  assert.deepEqual(L.lagerLesen(c).filter((e) => e.box !== 'B002'), L.lagerLesen(md).filter((e) => e.box !== 'B002'), 'andere Boxen unberührt');
+  // Doppelt geht nicht, auch nicht mit anderer Schreibweise der Box.
+  assert.throws(() => L.lagerHinzufuegen(md, { box: 'b2', was: 'Testspray', kenndaten: '400 ml' }, '2026-11-10'), /steht schon in B002/);
+  assert.ok(L.lagerHinzufuegen(md, { box: 'B002', was: 'Testspray', kenndaten: '200 ml' }, '2026-11-10').includes('| Testspray | 200 ml |'), 'andere Kenndaten sind ein anderes Teil');
+  // Was eingetippt wird, kommt beim Lesen genauso wieder heraus (sonst fände die App die Zeile später nicht).
+  const roh = { box: 'B001', was: 'Ader|end`hülse` [rot](x)', kenndaten: '**1 mm²**  isoliert', menge: 'viel', notiz: '?? unklar' };
+  const e = L.lagerEintrag(roh), d = L.lagerLesen(L.lagerHinzufuegen(md, roh, '2026-11-10')).find((x) => x.was === e.was);
+  assert.deepEqual([d.box, d.was, d.kenndaten, d.menge, d.notiz, d.unsicher], ['B001', 'Ader/endhülse rot', '1 mm² isoliert', 'viel', 'unklar', false]);
+  // Leere Liste und fehlende Tabelle.
+  const leer = L.lagerNeueDatei();
+  assert.deepEqual(L.lagerLesen(leer), []);
+  const erste = L.lagerHinzufuegen(leer, { box: 'B001', was: 'Erstes Teil', menge: '1' }, '2026-11-10');
+  assert.deepEqual(L.lagerLesen(erste).map((x) => [x.box, x.was, x.menge, x.gesehen]), [['B001', 'Erstes Teil', '1', '2026-11-10']]);
+  assert.ok(erste.endsWith('| B001 | – | – | Erstes Teil | – | 1 | – | 2026-11-10 | – |\n'));
+  assert.throws(() => L.lagerHinzufuegen('# Nur Text\n', { box: 'B001', was: 'x' }, '2026-11-10'), /keine Tabelle/);
+  // Andere Spaltenfolge und eine fremde Spalte: die Zeile passt sich der Tabelle an.
+  const andersrum = '| Was | Foto | Box | Menge |\n| --- | --- | --- | --- |\n| Alt | ja | B001 | 1 |\n';
+  assert.equal(L.lagerHinzufuegen(andersrum, { box: 'B001', was: 'Neu', menge: '2', kenndaten: 'fällt weg' }, '2026-11-10'), andersrum + '| Neu | – | B001 | 2 |\n');
+});
+
+test('Lager: Teil ändern, entfernen, Platz der Box', () => {
+  const md = lies('lager/bestand.md');
+  const l = L.lagerLesen(md, 'lager/bestand.md');
+  const zange = l.find((e) => e.was === 'Testzange');
+  // Ändern: nur diese Zeile; wer sie ändert, hat das Teil gesehen, das „?“ fällt weg.
+  const a = L.lagerAendern(md, zange, { ...zange, kenndaten: 'klein, Marke Y', menge: '2', notiz: 'Marke stand innen' }, '2026-11-10');
+  const diff = andereZeilen(md, a);
+  assert.equal(diff.length, 1);
+  assert.equal(a.split('\n')[diff[0]], '| B001 | R1-2 | Werkzeug | Testzange | klein, Marke Y | 2 | – | 2026-11-10 | Marke stand innen |');
+  assert.equal(L.lagerLesen(a).find((e) => e.was === 'Testzange').unsicher, false);
+  // In eine andere Box gelegt: die Zeile bekommt deren Platz, sonst ändert sich nichts.
+  const b = L.lagerAendern(md, zange, { ...zange, box: 'B010', platz: '' }, '2026-11-10');
+  assert.equal(andereZeilen(md, b).length, 1);
+  assert.deepEqual(L.lagerLesen(b).filter((e) => e.box === 'B010').map((e) => [e.was, e.platz]), [['Testzange', 'S1-1'], ['Testplatine', 'S1-1']], 'die Zeile bleibt an ihrer Stelle in der Datei');
+  // Neuer Platz im Formular gilt für die ganze Box.
+  const c = L.lagerAendern(md, zange, { ...zange, platz: 'R9-9' }, '2026-11-10');
+  assert.deepEqual(L.lagerLesen(c).filter((e) => e.box === 'B001').map((e) => e.platz), ['R9-9', 'R9-9', 'R9-9']);
+  assert.equal(andereZeilen(md, c).length, 3);
+  // Leerer Platz im Formular lässt den Platz, wie er ist.
+  assert.equal(L.lagerLesen(L.lagerAendern(md, zange, { ...zange, platz: '' }, '2026-11-10')).find((e) => e.was === 'Testzange').platz, 'R1-2');
+  // Fremde Spalten und Einrückung bleiben stehen.
+  const fremd = '  | Box | Was | Foto | Menge |\n  | --- | --- | --- | --- |\n  | B001 | Alt | **ja** | 1 |\n';
+  assert.equal(L.lagerAendern(fremd, { box: 'B001', was: 'Alt', kenndaten: '' }, { box: 'B001', was: 'Neu', menge: '3' }, '2026-11-10'), fremd.replace('| B001 | Alt | **ja** | 1 |', '| B001 | Neu | **ja** | 3 |'));
+  // Nicht auf ein vorhandenes Teil umbenennen, nicht raten.
+  assert.throws(() => L.lagerAendern(md, zange, { ...zange, was: 'Testklemme', kenndaten: '2,5 mm², grau' }, '2026-11-10'), /steht schon in B001/);
+  assert.throws(() => L.lagerAendern(md, { box: 'B099', was: 'Gibtsnicht', kenndaten: '' }, { box: 'B099', was: 'x' }, '2026-11-10'), /steht nicht mehr/);
+  assert.throws(() => L.lagerAendern(md, zange, { ...zange, was: '' }, '2026-11-10'), /Name fehlt/);
+
+  // Entfernen: genau diese Zeile.
+  const weg = L.lagerEntfernen(md, zange);
+  assert.equal(weg, md.replace('| B001 | R1-2 | Werkzeug | Testzange | klein | 1 | – | 2026-11-01 | ? Marke nicht lesbar |\n', ''));
+  assert.throws(() => L.lagerEntfernen(weg, zange), /steht nicht mehr/);
+
+  // Platz der Box: nur die Zelle Platz in ihren Zeilen.
+  const p = L.lagerPlatzSetzen(md, 'B002', ' R2|4 ');
+  const pd = andereZeilen(md, p);
+  assert.equal(pd.length, 2);
+  assert.deepEqual(pd.map((i) => p.split('\n')[i]), ['| B002 | R2/4 | Sanitär | Testwinkel | 1/2 Zoll, Messing | wenig | zaehlanlage | 2026-11-03 | – |', '| B002 | R2/4 | Verbrauch | Testspray | 400 ml | leer | – | 2026-11-03 | – |']);
+  assert.equal(L.lagerPlatzSetzen(p, 'B002', ''), md, 'leer heißt wieder „–“');
+  assert.throws(() => L.lagerPlatzSetzen(md, 'B099', 'R1-1'), /steht nicht mehr/);
+  assert.throws(() => L.lagerPlatzSetzen('| Box | Was |\n| --- | --- |\n| B1 | x |\n', 'B1', 'R1-1'), /keine Spalte Platz/);
+
+  // Nächste freie Box.
+  assert.equal(L.lagerNaechsteBox(l), 'B011');
+  assert.equal(L.lagerNaechsteBox([]), 'B001');
+  assert.equal(L.lagerNaechsteBox([{ box: 'P-test' }, { box: 'B7' }, { box: 'K900' }]), 'B008');
+});
+
 test('Installierbar: Manifest und Service Worker nennen nur vorhandene Dateien, Symbole stimmen', () => {
   const wurzel = (n) => new URL('../' + n, import.meta.url);
   const manifest = JSON.parse(readFileSync(wurzel('manifest.webmanifest'), 'utf8'));

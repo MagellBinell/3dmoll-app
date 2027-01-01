@@ -748,33 +748,154 @@
     });
   }
 
-  /* Die Menge genau einer Zeile ersetzen, alles andere bleibt Zeichen für Zeichen stehen. Die Zeile wird an Box, Was
-     und Kenndaten erkannt. Steht sie nicht mehr da oder mehrfach, gibt es einen Fehler: geraten wird nichts.
-     frei = true (nur für „Rückgängig“): auch der alte Wortlaut einer Menge darf zurück, etwa „3 Rollen“. */
+  /* ---------- Lager ändern: immer nur die Zeilen, um die es geht; alles andere bleibt Zeichen für Zeichen stehen ---------- */
+
+  /* Die Datei Zeile für Zeile abtasten. tabellen: jede Lagertabelle mit ihren Spalten und ihrer letzten Zeile.
+     daten: jede Datenzeile mit Zeilennummer, Spalten und dem, woran eine Zeile erkannt wird (Box, Was, Kenndaten). */
+  function lagerAbtasten(md) {
+    const zeilen = String(md).split('\n'), tabellen = [], daten = [];
+    let t = null;
+    zeilen.forEach((z, nr) => {
+      const s = z.trim();
+      if (!s.startsWith('|')) { t = null; return; }
+      const c = zellen(s);
+      if (!t) {
+        const sp = lagerSpalten(c);
+        t = { sp, breite: c.length, ende: nr, lager: sp.box >= 0 && sp.was >= 0 };
+        if (t.lager) tabellen.push(t);
+        return;
+      }
+      t.ende = nr;
+      if (!t.lager || c.every((x) => /^:?-{3,}:?$/.test(x))) return;
+      const feld = (n) => (n < 0 ? '' : ohneStrich(klartext(c[n] || '')));
+      const box = feld(t.sp.box), was = feld(t.sp.was);
+      if (box && was) daten.push({ nr, t, box, was, kenndaten: feld(t.sp.kenndaten), platz: feld(t.sp.platz) });
+    });
+    return { zeilen, tabellen, daten };
+  }
+  const lagerGleich = (a, b) => a.box === b.box && a.was === b.was && (a.kenndaten || '') === (b.kenndaten || '');
+  /* Genau die eine Zeile eines Eintrags. Steht sie nicht mehr da oder mehrfach, gibt es einen Fehler: geraten wird nichts. */
+  function lagerFinden(a, eintrag) {
+    const treffer = a.daten.filter((d) => lagerGleich(d, eintrag));
+    const wer = eintrag.was + ' in ' + eintrag.box;
+    if (!treffer.length) throw new Error(wer + ' steht nicht mehr in der Liste. Neu laden.');
+    if (treffer.length > 1) throw new Error(wer + ' steht mehrfach in der Liste. Das klärt Claude.');
+    return treffer[0];
+  }
+  /* Eine Zelle der rohen Zeile ersetzen: an den Strichen geteilt ist Teil 0 die Einrückung, Zelle n ist Teil n + 1. */
+  function zelleSetzen(roh, n, text) {
+    const teile = roh.split('|');
+    teile[n + 1] = ' ' + (text || '–') + ' ';
+    return teile.join('|');
+  }
+
+  /* Die Menge genau einer Zeile ersetzen. frei = true (nur für „Rückgängig“): auch der alte Wortlaut darf zurück, etwa „3 Rollen“. */
   function lagerMengeSetzen(md, eintrag, menge, frei) {
     const neu = String(menge === null || menge === undefined ? '' : menge).trim();
     const erlaubt = LAGER_STUFEN.includes(neu) || /^\d{1,6}$/.test(neu) || (frei && neu.length <= 40 && !/[|\n\r]/.test(neu));
     if (!erlaubt) throw new Error('Menge „' + neu + '“ geht nicht. Möglich: viel, einige, wenig, leer oder eine Zahl.');
-    const zeilen = String(md).split('\n');
-    const treffer = [];
-    let sp = null;
-    zeilen.forEach((z, nr) => {
-      const s = z.trim();
-      if (!s.startsWith('|')) { sp = null; return; }
-      const c = zellen(s);
-      if (!sp) { sp = lagerSpalten(c); return; }
-      if (c.every((x) => /^:?-{3,}:?$/.test(x)) || sp.box < 0 || sp.was < 0 || sp.menge < 0) return;
-      const t = (n) => (n < 0 ? '' : ohneStrich(klartext(c[n] || '')));
-      if (t(sp.box) === eintrag.box && t(sp.was) === eintrag.was && t(sp.kenndaten) === (eintrag.kenndaten || '')) treffer.push({ nr, spalte: sp.menge });
-    });
-    const wer = eintrag.was + ' in ' + eintrag.box;
-    if (!treffer.length) throw new Error(wer + ' steht nicht mehr in der Liste. Neu laden.');
-    if (treffer.length > 1) throw new Error(wer + ' steht mehrfach in der Liste. Das klärt Claude.');
-    // Rohe Zeile an den Strichen teilen: Teil 0 ist die Einrückung vor dem ersten Strich, Zelle n ist Teil n + 1.
-    const teile = zeilen[treffer[0].nr].split('|');
-    teile[treffer[0].spalte + 1] = ' ' + (neu || '–') + ' ';
-    zeilen[treffer[0].nr] = teile.join('|');
-    return zeilen.join('\n');
+    const a = lagerAbtasten(md), d = lagerFinden(a, eintrag);
+    if (d.t.sp.menge < 0) throw new Error('Die Liste hat keine Spalte Menge.');
+    a.zeilen[d.nr] = zelleSetzen(a.zeilen[d.nr], d.t.sp.menge, neu);
+    return a.zeilen.join('\n');
+  }
+
+  /* Was Daniel in der App eintippt, so säubern, dass es in eine Zelle passt und beim Lesen genauso wieder herauskommt:
+     eine Zeile, kein senkrechter Strich, keine Markdown-Zeichen, die klartext() beim Lesen entfernen würde. */
+  const LAGER_LAENGE = { box: 20, platz: 30, zone: 30, was: 120, kenndaten: 200, menge: 40, fuer: 40, notiz: 300 };
+  function lagerFeld(x, max) {
+    return ohneStrich(klartext(String(x === null || x === undefined ? '' : x).replace(/\|/g, '/')).slice(0, max).trim());
+  }
+  /* „b3“ wird „B003“: ein Buchstabe und bis zu drei Ziffern sind eine Box nach Daniels Etiketten. Alles andere bleibt, wie es ist. */
+  function lagerBoxName(x) {
+    const b = lagerFeld(x, LAGER_LAENGE.box);
+    const m = /^([a-zA-ZäöüÄÖÜ])\s?(\d{1,3})$/.exec(b);
+    return m ? m[1].toUpperCase() + m[2].padStart(3, '0') : b;
+  }
+  /* Ein Eintrag aus dem Formular: gesäubert und geprüft. Box und Name müssen da sein. */
+  function lagerEintrag(roh) {
+    const r = roh || {};
+    const e = { box: lagerBoxName(r.box), platz: lagerFeld(r.platz, LAGER_LAENGE.platz), zone: lagerFeld(r.zone, LAGER_LAENGE.zone),
+      was: lagerFeld(r.was, LAGER_LAENGE.was), kenndaten: lagerFeld(r.kenndaten, LAGER_LAENGE.kenndaten), menge: lagerFeld(r.menge, LAGER_LAENGE.menge),
+      fuer: lagerFeld(r.fuer, LAGER_LAENGE.fuer), notiz: lagerFeld(String(r.notiz || '').replace(/^[\s?]+/, ''), LAGER_LAENGE.notiz) };
+    if (!e.was) throw new Error('Was ist es? Der Name fehlt.');
+    if (!e.box) throw new Error('In welcher Box liegt es? Die Box fehlt.');
+    return e;
+  }
+  /* Der Platz gehört zur Box: alle Zeilen der Box bekommen ihn. Ohne Zeilen der Box oder ohne Spalte Platz ändert sich nichts. */
+  function platzInBox(a, box, platz) {
+    a.daten.forEach((d) => { if (d.box === box && d.t.sp.platz >= 0) a.zeilen[d.nr] = zelleSetzen(a.zeilen[d.nr], d.t.sp.platz, platz); });
+  }
+  function lagerZeileText(t, e) {
+    const c = new Array(t.breite).fill('–');
+    const setz = (n, x) => { if (n >= 0 && n < c.length) c[n] = x || '–'; };
+    setz(t.sp.box, e.box); setz(t.sp.platz, e.platz); setz(t.sp.zone, e.zone); setz(t.sp.was, e.was); setz(t.sp.kenndaten, e.kenndaten);
+    setz(t.sp.menge, e.menge); setz(t.sp.fuer, e.fuer); setz(t.sp.gesehen, e.gesehen); setz(t.sp.notiz, e.notiz);
+    return '| ' + c.join(' | ') + ' |';
+  }
+
+  /* Ein neues Teil eintragen: hinter die letzte Zeile derselben Box, sonst ans Ende der ersten Lagertabelle.
+     Ohne Platz übernimmt es den Platz seiner Box; mit Platz bekommt die ganze Box diesen Platz. */
+  function lagerHinzufuegen(md, roh, tag) {
+    const e = lagerEintrag(roh);
+    const a = lagerAbtasten(md);
+    if (!a.tabellen.length) throw new Error('In der Lagerliste steht keine Tabelle. Das klärt Claude.');
+    if (a.daten.some((d) => lagerGleich(d, e))) throw new Error(e.was + ' steht schon in ' + e.box + '. Dort die Menge ändern.');
+    const inBox = a.daten.filter((d) => d.box === e.box);
+    const platzDerBox = (inBox.find((d) => d.platz) || {}).platz || '';
+    if (e.platz && e.platz !== platzDerBox) platzInBox(a, e.box, e.platz);
+    const letzte = inBox[inBox.length - 1];
+    const t = letzte ? letzte.t : a.tabellen[0];
+    const zeile = lagerZeileText(t, { ...e, platz: e.platz || platzDerBox, gesehen: NUR_TAG.test(tag || '') ? tag : '' });
+    a.zeilen.splice((letzte ? letzte.nr : t.ende) + 1, 0, zeile);
+    return a.zeilen.join('\n');
+  }
+
+  /* Ein Teil ändern: nur die Zellen der bekannten Spalten dieser einen Zeile. Wer die Zeile selbst ändert, hat das Teil
+     gesehen: „Gesehen“ wird der Tag, und ein „?“ vor der Notiz (auf dem Foto nicht sicher erkannt) fällt weg.
+     Platz wie beim Hinzufügen: leer lässt ihn, wie er ist, sonst gilt er für die ganze Box. */
+  function lagerAendern(md, alt, roh, tag) {
+    const e = lagerEintrag(roh);
+    const a = lagerAbtasten(md), d = lagerFinden(a, alt);
+    if (!lagerGleich(e, alt) && a.daten.some((x) => x !== d && lagerGleich(x, e))) throw new Error(e.was + ' steht schon in ' + e.box + '.');
+    const sp = d.t.sp;
+    const platzDerBox = (a.daten.find((x) => x !== d && x.box === e.box && x.platz) || {}).platz || (e.box === d.box ? d.platz : '');
+    const werte = { box: e.box, platz: e.platz || platzDerBox, zone: e.zone, was: e.was, kenndaten: e.kenndaten, menge: e.menge, fuer: e.fuer,
+      gesehen: NUR_TAG.test(tag || '') ? tag : '', notiz: e.notiz };
+    let zeile = a.zeilen[d.nr];
+    Object.keys(werte).forEach((k) => { if (sp[k] >= 0 && !(k === 'gesehen' && !werte.gesehen)) zeile = zelleSetzen(zeile, sp[k], werte[k]); });
+    a.zeilen[d.nr] = zeile;
+    if (e.platz && e.platz !== platzDerBox) { const b = lagerAbtasten(a.zeilen.join('\n')); platzInBox(b, e.box, e.platz); return b.zeilen.join('\n'); }
+    return a.zeilen.join('\n');
+  }
+
+  /* Ein Teil aus der Liste nehmen: genau seine Zeile. */
+  function lagerEntfernen(md, eintrag) {
+    const a = lagerAbtasten(md), d = lagerFinden(a, eintrag);
+    a.zeilen.splice(d.nr, 1);
+    return a.zeilen.join('\n');
+  }
+
+  /* Den Platz einer Box setzen: die Zelle Platz in jeder ihrer Zeilen. Leer heißt wieder „Platz offen“. */
+  function lagerPlatzSetzen(md, box, platz) {
+    const a = lagerAbtasten(md), p = lagerFeld(platz, LAGER_LAENGE.platz);
+    const inBox = a.daten.filter((d) => d.box === box);
+    if (!inBox.length) throw new Error(box + ' steht nicht mehr in der Liste. Neu laden.');
+    if (inBox.some((d) => d.t.sp.platz < 0)) throw new Error('Die Liste hat keine Spalte Platz. Das klärt Claude.');
+    platzInBox(a, box, p);
+    return a.zeilen.join('\n');
+  }
+
+  /* Die nächste freie Box nach Daniels Zählweise: B001, B002, … */
+  function lagerNaechsteBox(eintraege) {
+    const nummern = (eintraege || []).map((e) => /^B(\d{1,3})$/.exec(e.box || '')).filter(Boolean).map((m) => Number(m[1]));
+    return 'B' + String((nummern.length ? Math.max(...nummern) : 0) + 1).padStart(3, '0');
+  }
+
+  /* Eine leere Lagerliste, falls es im Repo noch keine gibt. */
+  function lagerNeueDatei() {
+    return ['# Lagerbestand', '', 'Was in welcher Box liegt. Regeln, Bezeichnungen und Stand: [projekte/lager.md](../projekte/lager.md).', '',
+      '| Box | Platz | Zone | Was | Kenndaten | Menge | Für | Gesehen | Notiz |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |', ''].join('\n');
   }
 
   function aufgabeTitel(projekt, text) {
@@ -820,7 +941,8 @@
     BEREICHE, bereichVonLabel, bereichVonWerkzeugen, bereichVonAufgabe, zuletztLesen, zuletztText, punkt, stillSeitTagen, schlafende, logbuchLesen, bewegung,
     SENDER_NAMEN, lageLesen, lageStufe, lageSammeln, lageDaten, gleicherName, terminZeit, termineAb,
     versandLage, versandZahl, knappe, gestoerteLaeufe, jetztLeiter, lageSatz, letzteMeldung,
-    LAGERDATEI, LAGER_STUFEN, lagerLesen, lagerStufe, lagerKnapp, lagerBoxen, lagerSuchen, lagerMengeSetzen };
+    LAGERDATEI, LAGER_STUFEN, lagerLesen, lagerStufe, lagerKnapp, lagerBoxen, lagerSuchen, lagerMengeSetzen,
+    lagerEintrag, lagerHinzufuegen, lagerAendern, lagerEntfernen, lagerPlatzSetzen, lagerNaechsteBox, lagerNeueDatei };
   if (typeof module !== 'undefined' && module.exports) module.exports = LOGIK;
   else wurzel.LOGIK = LOGIK;
 })(typeof window !== 'undefined' ? window : globalThis);

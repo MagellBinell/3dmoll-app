@@ -32,7 +32,10 @@ const zustand = {
   jetztGesperrt: false, // kurz nach einem Tipp auf der Karte „Jetzt“: ein Doppeltipp soll nicht die nächste Aufgabe treffen
   lager: {},            // Lagerdatei (Pfad) → ihre Zeilen
   lsuche: '', lOffen: new Set(), lAuf: new Set(), lErsterBlick: true,
-  lSpeichert: false,    // eine Menge wird gerade geschrieben: solange sind die Mengen-Knöpfe gesperrt
+  lSpeichert: false,    // im Lager wird gerade geschrieben: solange sind seine Knöpfe gesperrt
+  lForm: null,          // offenes Formular „Teil“: { alt: der Eintrag, der geändert wird, oder null für ein neues Teil }
+  lPlatzBox: '', lPlatzText: '', // Box, deren Platz gerade eingetippt wird, und der Text dazu (übersteht das Neuzeichnen)
+  lLetzteBox: '',       // Box des zuletzt eingetragenen Teils: Vorgabe fürs nächste
   lGeschrieben: new Map(), // eben hier geänderte Lagerdateien (Pfad → Zeit), damit ein älteres Laden sie nicht zurückdreht
 };
 
@@ -455,6 +458,139 @@ function lagerAlle() {
 const lagerSchluessel = (e) => [e.datei, e.box, e.was, e.kenndaten].join('|');
 const mengeText = (e) => (L.lagerStufe(e.menge) === 'zahl' ? e.menge + ' Stück' : e.menge || 'Menge offen');
 
+/* Eine Lagerdatei ändern: frisch holen, aendern(text) anwenden, zurückschreiben, Anzeige nachziehen.
+   Gibt es die Datei noch nicht (404), entsteht sie mit leerer Tabelle. Gibt den Text vorher und nachher zurück. */
+async function lagerSchreiben(datei, aendern, nachricht) {
+  if (!L.LAGERDATEI.test(datei)) throw new Error('Keine Lagerdatei: ' + datei);
+  let d;
+  try { d = await dateiHolen(datei); } catch (f) { if (f.status !== 404) throw f; d = { text: L.lagerNeueDatei(), sha: undefined, fehlt: true }; }
+  const neu = aendern(d.text);
+  if (neu !== d.text || d.fehlt) {
+    const r = await dateiSchreiben(datei, neu, d.sha, nachricht);
+    zustand.lGeschrieben.set(datei, Date.now());
+    if (r && r.content && r.content.sha) zustand.shas[datei] = r.content.sha; else delete zustand.shas[datei];
+    merken(SPEICHER.shas, zustand.shas);
+  }
+  zustand.lager[datei] = L.lagerLesen(neu, datei);
+  merken(SPEICHER.lager, zustand.lager);
+  return { vorher: d.text, nachher: neu };
+}
+function lagerSperren(an) {
+  zustand.lSpeichert = an;
+  ['lt-speichern', 'lt-weiter', 'lt-entfernen'].forEach((id) => { $(id).disabled = an; });
+  zeichneLager();
+  if (!an) { zeichneZentrale(); if (zustand.ansicht === 'bereich') zeichneBereich(); }
+}
+/* „Rückgängig“ für Hinzufügen, Ändern, Entfernen und Platz: den Text von vorher zurückschreiben, aber nur, wenn die
+   Datei noch so dasteht, wie die App sie hinterlassen hat. Sonst ginge eine fremde Änderung verloren. */
+async function lagerZuruecknehmen(datei, vorher, nachher) {
+  if (zustand.lSpeichert) return;
+  lagerSperren(true);
+  try {
+    await lagerSchreiben(datei, (t) => { if (t !== nachher) throw new Error('Die Liste wurde inzwischen geändert. Rückgängig geht nicht mehr.'); return vorher; },
+      'lager: letzte Änderung zurückgenommen (App)');
+    melden('Zurückgenommen.');
+  } catch (f) { melden(f.message, true); }
+  lagerSperren(false);
+}
+const rueckgaengig = (datei, a) => ({ text: 'Rückgängig', tun: () => lagerZuruecknehmen(datei, a.vorher, a.nachher) });
+const kurzName = (x) => String(x || '').slice(0, 80);
+
+/* In welche Datei ein neues Teil kommt: in die seiner Box; bei einer neuen Box in lager/bestand.md. */
+function lagerDateiFuer(box) {
+  const schon = lagerAlle().find((e) => e.box === box);
+  if (schon) return schon.datei;
+  const dateien = Object.keys(zustand.lager || {}).filter((p) => L.LAGERDATEI.test(p)).sort();
+  return dateien.includes('lager/bestand.md') || !dateien.length ? 'lager/bestand.md' : dateien[0];
+}
+
+/* ---------- Lager: Formular „Teil“ ---------- */
+
+const ZONEN = ['Elektronik', 'Elektro', 'Pneumatik', 'Sanitär', 'Heizung', 'Lüftung', 'Mechanik', 'Bastel', 'Werkzeug', 'Verbrauch', 'Sonstiges'];
+const LT_FELDER = { was: 'lt-was', kenndaten: 'lt-kenndaten', box: 'lt-box', menge: 'lt-menge', platz: 'lt-platz', zone: 'lt-zone', fuer: 'lt-fuer', notiz: 'lt-notiz' };
+/* Der Platz, den die Liste für eine Box kennt. Die Box darf so geschrieben sein, wie Daniel sie eintippt („b3“). */
+function platzVonBox(box) {
+  let name = '';
+  try { name = L.lagerEintrag({ box, was: 'x' }).box; } catch { return ''; }
+  const b = L.lagerBoxen(lagerAlle()).find((x) => x.box === name);
+  return b ? b.platz : '';
+}
+function lagerVorschlaege() {
+  const alle = lagerAlle(), boxen = L.lagerBoxen(alle), frei = L.lagerNaechsteBox(alle);
+  const liste = (id, werte) => $(id).replaceChildren(...[...new Set(werte.filter(Boolean))].map((w) => el('option', { value: w })));
+  liste('lt-boxen', [...boxen.map((b) => b.box), frei]);
+  liste('lt-plaetze', boxen.map((b) => b.platz));
+  liste('lt-zonen', [...alle.map((e) => e.zone), ...ZONEN]);
+  return frei;
+}
+/* Formular öffnen. opt.eintrag: dieses Teil ändern. Sonst ein neues, opt.box gibt die Box vor. */
+function oeffneLagerteil(opt) {
+  const o = opt || {}, e = o.eintrag || null;
+  zustand.lForm = { alt: e };
+  const frei = lagerVorschlaege();
+  const box = e ? e.box : o.box || zustand.lLetzteBox || '';
+  const werte = e ? { ...e } : { was: '', kenndaten: '', menge: '1', zone: '', fuer: '', notiz: '' };
+  werte.box = box; werte.platz = platzVonBox(box);
+  Object.keys(LT_FELDER).forEach((k) => { $(LT_FELDER[k]).value = werte[k] || ''; });
+  $('lt-platz').dataset.selbst = '';
+  $('lt-titel').textContent = e ? 'Teil ändern' : 'Teil hinzufügen';
+  $('lt-entfernen').hidden = !e; $('lt-weiter').hidden = Boolean(e);
+  $('lt-hinweis').textContent = e ? (e.unsicher ? 'Auf dem Foto nicht sicher erkannt. Mit dem Speichern gilt das Teil als von dir geprüft.' : 'Ein neuer Platz gilt für die ganze Box.')
+    : 'Nächste freie Box: ' + frei + '. Ein Platz gilt für die ganze Box.';
+  zeige('lagerteil');
+}
+async function lagerteilSpeichern(weiter) {
+  if (zustand.lSpeichert || !zustand.lForm) return;
+  const alt = zustand.lForm.alt, roh = {};
+  Object.keys(LT_FELDER).forEach((k) => { roh[k] = $(LT_FELDER[k]).value; });
+  let e;
+  try { e = L.lagerEintrag(roh); } catch (f) { melden(f.message, true); return; }
+  const datei = alt ? alt.datei : lagerDateiFuer(e.box);
+  lagerSperren(true);
+  try {
+    const a = await lagerSchreiben(datei, (t) => (alt ? L.lagerAendern(t, alt, roh, L.heute()) : L.lagerHinzufuegen(t, roh, L.heute())),
+      'lager: ' + kurzName(e.was) + ' in ' + e.box + (alt ? ' geändert' : ' aufgenommen') + ' (App)');
+    zustand.lLetzteBox = e.box;
+    zustand.lOffen.add(e.box); zustand.lAuf.add(lagerSchluessel({ datei, ...e }));
+    melden(e.was + (alt ? ' geändert.' : ' in ' + e.box + ' eingetragen.'), false, rueckgaengig(datei, a));
+    if (weiter && !alt) {
+      ['was', 'kenndaten', 'notiz'].forEach((k) => { $(LT_FELDER[k]).value = ''; });
+      $('lt-menge').value = '1'; $('lt-platz').value = platzVonBox(e.box); $('lt-platz').dataset.selbst = '';
+      $('lt-hinweis').textContent = 'Nächste freie Box: ' + lagerVorschlaege() + '. Ein Platz gilt für die ganze Box.';
+      $('lt-was').focus();
+    } else { zustand.lForm = null; zurueck(() => zeige('lager', true)); }
+  } catch (f) { melden(f.message, true); }
+  lagerSperren(false);
+}
+async function lagerteilEntfernen() {
+  const alt = zustand.lForm && zustand.lForm.alt;
+  if (zustand.lSpeichert || !alt) return;
+  lagerSperren(true);
+  try {
+    const a = await lagerSchreiben(alt.datei, (t) => L.lagerEntfernen(t, alt), 'lager: ' + kurzName(alt.was) + ' aus ' + alt.box + ' entfernt (App)');
+    zustand.lAuf.delete(lagerSchluessel(alt)); zustand.lForm = null;
+    melden(alt.was + ' entfernt.', false, rueckgaengig(alt.datei, a));
+    zurueck(() => zeige('lager', true));
+  } catch (f) { melden(f.message, true); }
+  lagerSperren(false);
+}
+/* Platz einer Box setzen: in jeder Datei, in der die Box Zeilen hat (in aller Regel eine). */
+async function lagerPlatzSpeichern(box) {
+  if (zustand.lSpeichert) return;
+  let platz = '';
+  try { platz = L.lagerEintrag({ box: 'x', was: 'x', platz: zustand.lPlatzText }).platz; } catch { /* leer heißt: Platz offen */ }
+  const dateien = [...new Set(lagerAlle().filter((e) => e.box === box).map((e) => e.datei))];
+  if (!dateien.length) { melden(box + ' steht nicht mehr in der Liste.', true); return; }
+  lagerSperren(true);
+  try {
+    let a = null;
+    for (const datei of dateien) a = await lagerSchreiben(datei, (t) => L.lagerPlatzSetzen(t, box, platz), 'lager: ' + box + (platz ? ' steht jetzt auf ' + platz : ' hat keinen Platz mehr') + ' (App)');
+    zustand.lPlatzBox = ''; zustand.lPlatzText = '';
+    melden(box + (platz ? ': Platz ' + platz : ': Platz offen'), false, dateien.length === 1 && a.vorher !== a.nachher ? rueckgaengig(dateien[0], a) : null);
+  } catch (f) { melden(f.message, true); }
+  lagerSperren(false);
+}
+
 /* Menge einer Zeile ändern: Datei frisch holen, nur diese eine Zelle ersetzen, zurückschreiben.
    zurueck = true ist „Rückgängig“ und darf den alten Wortlaut wieder eintragen. */
 async function lagerMengeSpeichern(e, menge, zurueck) {
@@ -499,13 +635,32 @@ function lagerZeile(e) {
     e.fuer ? el('p', {}, el('b', {}, 'Für: '), e.fuer) : null,
     e.notiz ? el('p', {}, el('b', {}, e.unsicher ? 'Nicht sicher erkannt: ' : 'Notiz: '), e.notiz) : null,
     tag ? el('p', {}, el('b', {}, 'Zuletzt gesehen: '), tag.getDate() + '.' + (tag.getMonth() + 1) + '.' + tag.getFullYear()) : null,
-    mengen);
+    mengen,
+    el('button', { class: 'text-knopf aendern', disabled: zustand.lSpeichert, onclick: () => oeffneLagerteil({ eintrag: e }) }, 'Ändern'));
   d.addEventListener('toggle', () => { if (d.open) zustand.lAuf.add(schl); else zustand.lAuf.delete(schl); });
   return el('li', {}, d);
 }
 
+/* Unter den Teilen einer Box: ein Teil in diese Box eintragen, und ihr Platz. Das Eingabefeld für den Platz steht
+   nur bei der Box, bei der es angetippt wurde; sein Text liegt im Zustand, damit ein Neuzeichnen ihn nicht verliert. */
+function boxFuss(b) {
+  if (zustand.lPlatzBox !== b.box) {
+    return el('div', { class: 'box-fuss' },
+      el('button', { class: 'text-knopf teil-neu', disabled: zustand.lSpeichert, onclick: () => oeffneLagerteil({ box: b.box }) }, '+ Teil in ' + b.box),
+      el('button', { class: 'text-knopf platz-aendern', disabled: zustand.lSpeichert, onclick: () => { zustand.lPlatzBox = b.box; zustand.lPlatzText = b.platz; zeichneLager(); const f = $('lager-platz-feld'); if (f) f.focus(); } },
+        b.platz ? 'Platz ändern' : 'Platz eintragen'));
+  }
+  const feld = el('input', { class: 'feld', id: 'lager-platz-feld', maxlength: '30', autocomplete: 'off', autocapitalize: 'characters', placeholder: 'z. B. R2-3', 'aria-label': 'Platz von ' + b.box,
+    oninput: (e) => { zustand.lPlatzText = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') lagerPlatzSpeichern(b.box); } });
+  feld.value = zustand.lPlatzText;
+  return el('div', { class: 'platz-form' }, el('span', { class: 'platz-titel' }, 'Platz von ' + b.box), feld,
+    el('button', { class: 'knopf', disabled: zustand.lSpeichert, onclick: () => lagerPlatzSpeichern(b.box) }, 'Speichern'),
+    el('button', { class: 'knopf zweit', onclick: () => { zustand.lPlatzBox = ''; zustand.lPlatzText = ''; zeichneLager(); } }, 'Abbrechen'));
+}
+
 function zeichneLager() {
   const alle = lagerAlle(), alleBoxen = L.lagerBoxen(alle);
+  const imPlatzFeld = document.activeElement && document.activeElement.id === 'lager-platz-feld';
   const q = zustand.lsuche.trim();
   // Beim ersten Blick auf ein kleines Lager stehen die Boxen offen, danach gilt, was Daniel auf- und zuklappt.
   if (zustand.lErsterBlick && alleBoxen.length) { zustand.lErsterBlick = false; if (alleBoxen.length <= 3) alleBoxen.forEach((b) => zustand.lOffen.add(b.box)); }
@@ -513,7 +668,7 @@ function zeichneLager() {
   $('lager-boxen').replaceChildren(...boxen.map((b) => {
     const d = el('details', { class: 'bereich box', 'data-box': b.box, open: q || zustand.lOffen.has(b.box) ? true : null },
       el('summary', {}, el('span', { class: 'name' }, b.box), el('span', { class: 'platz' + (b.platz ? '' : ' offen') }, b.platz || 'Platz offen'), el('span', { class: 'zahl' }, String(b.teile.length))),
-      el('ul', { class: 'werkzeuge' }, ...b.teile.map(lagerZeile)));
+      el('ul', { class: 'werkzeuge' }, ...b.teile.map(lagerZeile)), boxFuss(b));
     d.addEventListener('toggle', () => { if (!zustand.lsuche.trim()) { if (d.open) zustand.lOffen.add(b.box); else zustand.lOffen.delete(b.box); } });
     return d;
   }));
@@ -527,6 +682,8 @@ function zeichneLager() {
   $('lager-knapp-liste').replaceChildren(...knapp.map((e) => el('li', {}, e.was + ' (' + [e.box, e.platz].filter(Boolean).join(', ') + '): ' + mengeText(e))));
   $('lager-knapp-zahl').textContent = String(knapp.length);
   $('lager-knapp').hidden = knapp.length === 0;
+  $('lager-neu').disabled = zustand.lSpeichert;
+  if (imPlatzFeld && $('lager-platz-feld')) $('lager-platz-feld').focus();
 }
 
 /* Zeile „Lager“ in der Werkstatt: führt in den Reiter. Ohne aufgenommene Teile gibt es sie nicht. */
@@ -1013,7 +1170,7 @@ function zeige(name, ohneVerlauf) {
   const gleich = zustand.ansicht === name && name !== 'bereich' && name !== 'projekt';
   zustand.ansicht = name;
   document.querySelectorAll('.ansicht').forEach((s) => { s.hidden = s.id !== 'ansicht-' + name; });
-  const reiter = name === 'projekt' ? (zustand.von === 'projekte' ? 'projekte' : 'zentrale') : name === 'bereich' ? 'zentrale' : name;
+  const reiter = name === 'projekt' ? (zustand.von === 'projekte' ? 'projekte' : 'zentrale') : name === 'bereich' ? 'zentrale' : name === 'lagerteil' ? 'lager' : name;
   document.querySelectorAll('.leiste button').forEach((b) => {
     if (b.dataset.ansicht === reiter) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
@@ -1035,7 +1192,7 @@ window.addEventListener('popstate', (e) => {
   if (!s || !s.ansicht) { zeige('zentrale', true); return; }
   if (s.ansicht === 'bereich' && s.bereich) oeffneBereich(s.bereich, true);
   else if (s.ansicht === 'projekt' && s.projekt && zustand.projekte.some((p) => p.projekt === s.projekt)) { zustand.bereich = s.bereich || ''; oeffneProjekt(s.projekt, s.von, true); }
-  else zeige(s.ansicht === 'projekt' ? 'projekte' : s.ansicht, true);
+  else zeige(s.ansicht === 'projekt' ? 'projekte' : s.ansicht === 'lagerteil' ? 'lager' : s.ansicht, true);
 });
 
 /* ---------- Verdrahtung ---------- */
@@ -1055,6 +1212,16 @@ document.querySelectorAll('#ansicht-projekte .segmente button').forEach((b) => b
 $('projekt-suche').addEventListener('input', (e) => { zustand.suche = e.target.value; zeichneProjekte(); });
 $('werkzeug-suche').addEventListener('input', (e) => { zustand.wsuche = e.target.value; zeichneWerkzeuge(); });
 $('lager-suche').addEventListener('input', (e) => { zustand.lsuche = e.target.value; zeichneLager(); });
+$('lager-neu').addEventListener('click', () => oeffneLagerteil());
+$('lt-zurueck').addEventListener('click', () => zurueck(() => zeige('lager', true)));
+$('lt-speichern').addEventListener('click', () => lagerteilSpeichern(false));
+$('lt-weiter').addEventListener('click', () => lagerteilSpeichern(true));
+$('lt-entfernen').addEventListener('click', lagerteilEntfernen);
+// Der Platz gehört zur Box: wechselt die Box im Formular, zeigt das Feld ihren Platz, solange Daniel dort nichts selbst getippt hat.
+$('lt-box').addEventListener('input', () => { if (!$('lt-platz').dataset.selbst) $('lt-platz').value = platzVonBox($('lt-box').value); });
+$('lt-platz').addEventListener('input', () => { $('lt-platz').dataset.selbst = '1'; });
+// Beim Verlassen des Felds steht die Box so da, wie sie gespeichert wird: „b3“ wird „B003“.
+$('lt-box').addEventListener('change', () => { try { $('lt-box').value = L.lagerEintrag({ box: $('lt-box').value, was: 'x' }).box; } catch { /* leer bleibt leer */ } });
 $('zurueck').addEventListener('click', () => zurueck(() => { if (zustand.von === 'bereich' && zustand.bereich) oeffneBereich(zustand.bereich, true); else zeige(zustand.von === 'zentrale' ? 'zentrale' : 'projekte', true); }));
 $('bereich-zurueck').addEventListener('click', () => zurueck(() => zeige('zentrale', true)));
 $('wartet-alle').addEventListener('click', () => zeige('aufgaben'));
@@ -1100,7 +1267,7 @@ $('e-loeschen').addEventListener('click', () => {
   } catch { /* nichts zu tun */ }
   Object.assign(zustand, { projekte: [], aufgaben: [], schritte: {}, werkzeuge: { bereiche: [], klaeren: [] }, geraete: { geraete: [], maschinen: [], dienste: [] },
     lageRoh: {}, logbuchRoh: [], erledigt: [], shas: {}, geladen: 0, netzFehler: '', verschoben: {}, laedt: false, lauf: zustand.lauf + 1,
-    lager: {}, lSpeichert: false });
+    lager: {}, lSpeichert: false, lForm: null, lPlatzBox: '', lPlatzText: '', lLetzteBox: '' });
   zustand.zuletztZu.clear(); zustand.lGeschrieben.clear();
   zeichneAlles(); $('e-stand').textContent = 'Schlüssel und Zwischenspeicher entfernt.';
 });
